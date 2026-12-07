@@ -61,6 +61,10 @@ typedef enum {
   UI_LAYOUT_BUTTONS,
 } ui_layout_t;
 
+/* UI_LAYOUT_BUTTONSで見たBの横の位置。画面の横の中心からのずれをピクセルで表し、負は左。
+ * Bは画面の真下より少し左にあるため、Bを指すタブをこの分ずらす。シミュレーターもBの描画に使う */
+#define UI_BUTTON_B_OFFSET_X (-20)
+
 /* lv_init()とディスプレイの作成のあとに1回だけ呼び出す */
 void ui_init(void);
 

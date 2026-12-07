@@ -167,12 +167,14 @@ static ui_layout_t g_layout = UI_LAYOUT_BUTTONS;
 
 /* 本体のボタンの位置を、画面の周りの余白に描く。
  * UI_LAYOUT_BUTTONSは画面の真下にB、左にAが来る向き。従来の向きはその上下逆で、
- * 上にB、右にAが来る。Aは本体正面の大きいボタンで青、Bは側面のボタンで灰色にする */
+ * 上にB、右にAが来る。Aは本体正面の大きいボタンで青、Bは側面のボタンで灰色にする。
+ * Bは中心からUI_BUTTON_B_OFFSET_Xずれていて、従来の向きでは左右が逆になる */
 static void draw_buttons(int pad, int w, int h) {
   int t = 6 * g_ratio, gap = 3 * g_ratio;
   int bw = 56 * g_zoom, ah = 72 * g_zoom;
   bool flipped = g_layout == UI_LAYOUT_BUTTONS;
-  SDL_Rect b = {pad + (w - bw) / 2, flipped ? pad + h + gap : pad - gap - t, bw, t};
+  int b_off = UI_BUTTON_B_OFFSET_X * w / UI_WIDTH * (flipped ? 1 : -1);
+  SDL_Rect b = {pad + (w - bw) / 2 + b_off, flipped ? pad + h + gap : pad - gap - t, bw, t};
   SDL_Rect a = {flipped ? pad - gap - t : pad + w + gap, pad + (h - ah) / 2, t, ah};
   SDL_SetRenderDrawColor(g_ren, 0x0A, 0x97, 0xE3, 255);
   SDL_RenderFillRect(g_ren, &a);

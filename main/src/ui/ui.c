@@ -315,7 +315,7 @@ void ui_show_status(const ui_status_t *s) {
     lv_obj_center(s_bottom_label);
   } else if (tab) {
     /* 画面の真下にあるBに向けて、下の辺に接したタブにする */
-    lv_obj_align(s_bottom_label, LV_ALIGN_BOTTOM_MID, 0, TAB_RADIUS);
+    lv_obj_align(s_bottom_label, LV_ALIGN_BOTTOM_MID, UI_BUTTON_B_OFFSET_X, TAB_RADIUS);
   } else {
     /* 帯を表示しないときは、文字の上端を帯の上端にそろえ、ほかの段と同じ間隔にする */
     lv_obj_align(s_bottom_label, LV_ALIGN_TOP_MID, 0, HINT_TOP_OFFSET);
@@ -345,7 +345,7 @@ void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec) {
       lv_obj_set_pos(s_confirm_yes, -TAB_RADIUS, 40);
       lv_obj_set_pos(s_confirm_countdown, 14, 72);
       lv_obj_set_pos(s_confirm_bar, 14, 90);
-      lv_obj_align(s_confirm_no, LV_ALIGN_BOTTOM_MID, 0, TAB_RADIUS);
+      lv_obj_align(s_confirm_no, LV_ALIGN_BOTTOM_MID, UI_BUTTON_B_OFFSET_X, TAB_RADIUS);
     } else {
       set_text_if_changed(s_confirm_yes,
                           off ? "A   yes, shut down" : "A   yes, open setup");
