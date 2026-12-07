@@ -1,0 +1,290 @@
+/*
+ * OneAlarm UI シミュレーター
+ *
+ *   ./onealarm_sim            実機の 1 ピクセル = 画面の 1 ピクセルで開く
+ *   ./onealarm_sim --zoom 2   整数倍に拡大して開く
+ *   ./onealarm_sim --shots D  全パターンを D の中に BMP で書き出して終了
+ *
+ * 画面のコードは main/src/ui/ui.c (実機と同じファイル)。
+ */
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "lvgl.h"
+#include "ui.h"
+
+typedef enum {
+  VIEW_STATUS,
+  VIEW_CONFIRM_OFF,
+  VIEW_CONFIRM_SETUP,
+  VIEW_SETUP,
+} view_t;
+
+static const char *SETUP_SSID = "OneAlarm-Setup";
+static const char *SETUP_PASS = "onealarm";
+
+static uint32_t tick_cb(void) { return SDL_GetTicks(); }
+
+static void fill_clock(ui_status_t *s) {
+  time_t t = time(NULL);
+  struct tm tm;
+  localtime_r(&t, &tm);
+  s->hour = tm.tm_hour;
+  s->min = tm.tm_min;
+  s->sec = tm.tm_sec;
+}
+
+static void show(view_t v, const ui_status_t *st, int remain) {
+  switch (v) {
+  case VIEW_STATUS:
+    ui_show_status(st);
+    break;
+  case VIEW_CONFIRM_OFF:
+    ui_show_confirm(UI_CONFIRM_POWEROFF, remain);
+    break;
+  case VIEW_CONFIRM_SETUP:
+    ui_show_confirm(UI_CONFIRM_SETUP, remain);
+    break;
+  case VIEW_SETUP:
+    ui_show_setup(SETUP_SSID, SETUP_PASS);
+    break;
+  }
+}
+
+/* ---------- スクリーンショット書き出し ---------- */
+static uint16_t s_fb[UI_WIDTH * UI_HEIGHT];
+
+static void shot_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
+  int32_t w = lv_area_get_width(a);
+  for (int32_t y = a->y1; y <= a->y2; y++)
+    memcpy(&s_fb[y * UI_WIDTH + a->x1], px + (size_t)(y - a->y1) * w * 2,
+           (size_t)w * 2);
+  lv_display_flush_ready(d);
+}
+
+static int save_shot(const char *dir, const char *name) {
+  char path[512];
+  snprintf(path, sizeof(path), "%s/%s.bmp", dir, name);
+  SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormatFrom(
+      s_fb, UI_WIDTH, UI_HEIGHT, 16, UI_WIDTH * 2, SDL_PIXELFORMAT_RGB565);
+  if (!surf) {
+    fprintf(stderr, "surface: %s\n", SDL_GetError());
+    return 1;
+  }
+  int rc = SDL_SaveBMP(surf, path);
+  SDL_FreeSurface(surf);
+  printf("%s %s\n", rc == 0 ? "wrote" : "FAILED", path);
+  return rc;
+}
+
+static void render(view_t v, const ui_status_t *st, int remain) {
+  show(v, st, remain);
+  lv_refr_now(NULL);
+}
+
+static int run_shots(const char *dir) {
+  static uint8_t buf[UI_WIDTH * UI_HEIGHT * 2];
+  lv_display_t *disp = lv_display_create(UI_WIDTH, UI_HEIGHT);
+  lv_display_set_flush_cb(disp, shot_flush);
+  lv_display_set_buffers(disp, buf, NULL, sizeof(buf),
+                         LV_DISPLAY_RENDER_MODE_PARTIAL);
+  ui_init();
+
+  ui_status_t ok = {.time_synced = true, .hour = 7, .min = 31, .sec = 5,
+                    .wifi_ok = true, .mqtt_ok = true, .alarm_count = 3,
+                    .next_alarm = "Mon 07:30"};
+  ui_status_t offline = {0};
+  ui_status_t ringing = ok;
+  ringing.ringing = true;
+  ui_status_t paused = ringing;
+  paused.muted = true;
+  ui_status_t nfc = ringing;
+  nfc.nfc_required = true;
+
+  int rc = 0;
+  render(VIEW_STATUS, &ok, 0);
+  rc |= save_shot(dir, "01_status");
+  render(VIEW_STATUS, &offline, 0);
+  rc |= save_shot(dir, "02_offline");
+  render(VIEW_STATUS, &ringing, 0);
+  rc |= save_shot(dir, "03_ringing");
+  render(VIEW_STATUS, &paused, 0);
+  rc |= save_shot(dir, "04_paused");
+  render(VIEW_STATUS, &nfc, 0);
+  rc |= save_shot(dir, "05_nfc_required");
+  render(VIEW_CONFIRM_OFF, &ok, 10);
+  render(VIEW_CONFIRM_OFF, &ok, 6);
+  rc |= save_shot(dir, "06_confirm_poweroff");
+  render(VIEW_CONFIRM_SETUP, &ok, 10);
+  rc |= save_shot(dir, "07_confirm_setup");
+  render(VIEW_SETUP, &ok, 0);
+  rc |= save_shot(dir, "08_setup");
+  return rc;
+}
+
+/* ---------- ウィンドウ表示 ----------
+ * LVGL 付属の SDL ドライバは Retina でも 1 ピクセルを 2x2 に引き伸ばすので、
+ * 自前で高解像度ウィンドウを作り、実機の 1 ピクセル = 画面の物理 1 ピクセルで描く。
+ * --zoom N を付けると N 倍 (整数なのでボケない) */
+static SDL_Window *g_win;
+static SDL_Renderer *g_ren;
+static SDL_Texture *g_tex;
+static int g_zoom = 1;
+static int g_ratio = 1;          /* 物理ピクセル / 論理ポイント */
+static const int PAD_PT = 16;    /* macOS の角丸に画面が欠けないよう周りに余白 */
+
+static void present(void) {
+  int pad = PAD_PT * g_ratio;
+  SDL_Rect dst = {pad, pad, UI_WIDTH * g_zoom, UI_HEIGHT * g_zoom};
+  /* 余白は本体の枠のような暗い灰色。画面の黒との境目が分かるように */
+  SDL_SetRenderDrawColor(g_ren, 0x2A, 0x2A, 0x2E, 255);
+  SDL_RenderClear(g_ren);
+  SDL_RenderCopy(g_ren, g_tex, NULL, &dst);
+  SDL_RenderPresent(g_ren);
+}
+
+static void win_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
+  SDL_Rect r = {a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a)};
+  SDL_UpdateTexture(g_tex, &r, px, r.w * 2);
+  if (lv_display_flush_is_last(d))
+    present();
+  lv_display_flush_ready(d);
+}
+
+/* 今いるモニタの倍率 (Retina なら 2、普通の外部モニタなら 1) に合わせて、
+ * 物理ピクセルで ちょうど UI_WIDTH*zoom x UI_HEIGHT*zoom になる大きさにする。
+ * モニタ間でウィンドウを動かしたときにも呼ぶ */
+static void fit_window(void) {
+  int ww, wh, ow, oh;
+  SDL_GetWindowSize(g_win, &ww, &wh);
+  SDL_GetRendererOutputSize(g_ren, &ow, &oh);
+  int ratio = ww > 0 ? (ow + ww / 2) / ww : 1;
+  if (ratio < 1)
+    ratio = 1;
+  g_ratio = ratio;
+  int pw = UI_WIDTH * g_zoom, ph = UI_HEIGHT * g_zoom;
+  int nw = (pw + ratio - 1) / ratio + PAD_PT * 2;
+  int nh = (ph + ratio - 1) / ratio + PAD_PT * 2;
+  if (nw != ww || nh != wh)
+    SDL_SetWindowSize(g_win, nw, nh);
+}
+
+/* ウィンドウを開く */
+static int open_window(void) {
+  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+    return 1;
+  }
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+  g_win = SDL_CreateWindow("OneAlarm sim", SDL_WINDOWPOS_CENTERED,
+                           SDL_WINDOWPOS_CENTERED, UI_WIDTH, UI_HEIGHT,
+                           SDL_WINDOW_ALLOW_HIGHDPI);
+  g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED);
+  if (!g_win || !g_ren) {
+    fprintf(stderr, "SDL window: %s\n", SDL_GetError());
+    return 1;
+  }
+  fit_window();
+  g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565,
+                            SDL_TEXTUREACCESS_STREAMING, UI_WIDTH, UI_HEIGHT);
+  return 0;
+}
+
+static void print_help(void) {
+  puts("OneAlarm sim keys:\n"
+       "  1 status   2 power-off dialog   3 setup dialog   4 setup screen\n"
+       "  w Wi-Fi    q MQTT   t time sync   a alarms\n"
+       "  r ringing  p pause  n NFC required\n"
+       "  Esc quit");
+}
+
+static int run_window(void) {
+  if (open_window() != 0)
+    return 1;
+  static uint8_t buf[UI_WIDTH * UI_HEIGHT * 2];
+  lv_display_t *disp = lv_display_create(UI_WIDTH, UI_HEIGHT);
+  lv_display_set_flush_cb(disp, win_flush);
+  lv_display_set_buffers(disp, buf, NULL, sizeof(buf),
+                         LV_DISPLAY_RENDER_MODE_PARTIAL);
+  ui_init();
+  print_help();
+
+  ui_status_t st = {.time_synced = true, .wifi_ok = true, .mqtt_ok = true,
+                    .alarm_count = 3, .next_alarm = "Mon 07:30"};
+  view_t view = VIEW_STATUS;
+  uint32_t confirm_until = 0;
+  uint32_t last_draw = 0;
+
+  for (;;) {
+    bool dirty = false;
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+      if (ev.type == SDL_QUIT)
+        return 0;
+      if (ev.type == SDL_WINDOWEVENT) {
+        if (ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED ||
+            ev.window.event == SDL_WINDOWEVENT_MOVED)
+          fit_window(); /* Retina と外部モニタの間を移動したとき */
+        present();
+      }
+      if (ev.type != SDL_KEYDOWN || ev.key.repeat)
+        continue;
+      uint32_t now = SDL_GetTicks();
+      dirty = true;
+      switch (ev.key.keysym.sym) {
+      case SDLK_ESCAPE: return 0;
+      case SDLK_1: view = VIEW_STATUS; break;
+      case SDLK_2: view = VIEW_CONFIRM_OFF; confirm_until = now + 10000; break;
+      case SDLK_3: view = VIEW_CONFIRM_SETUP; confirm_until = now + 10000; break;
+      case SDLK_4: view = VIEW_SETUP; break;
+      case SDLK_w: st.wifi_ok = !st.wifi_ok; break;
+      case SDLK_q: st.mqtt_ok = !st.mqtt_ok; break;
+      case SDLK_t: st.time_synced = !st.time_synced; break;
+      case SDLK_a:
+        st.alarm_count = st.alarm_count ? 0 : 3;
+        st.next_alarm = st.alarm_count ? "Mon 07:30" : NULL;
+        break;
+      case SDLK_r: st.ringing = !st.ringing; break;
+      case SDLK_p: st.muted = !st.muted; break;
+      case SDLK_n: st.nfc_required = !st.nfc_required; break;
+      default: dirty = false; break;
+      }
+    }
+
+    uint32_t now = SDL_GetTicks();
+    int remain = 0;
+    if (view == VIEW_CONFIRM_OFF || view == VIEW_CONFIRM_SETUP) {
+      if ((int32_t)(now - confirm_until) >= 0) {
+        view = VIEW_STATUS; /* 実機と同じく放置でキャンセル */
+        dirty = true;
+      } else {
+        remain = (int)((confirm_until - now + 999) / 1000);
+      }
+    }
+
+    /* 実機の drawUi と同じく 500ms ごと (操作したときは即座に) 描き直す */
+    if (dirty || now - last_draw >= 500) {
+      last_draw = now;
+      fill_clock(&st);
+      show(view, &st, remain);
+    }
+    uint32_t wait = lv_timer_handler();
+    SDL_Delay(wait < 10 ? wait : 10);
+  }
+}
+
+int main(int argc, char **argv) {
+  lv_init();
+  lv_tick_set_cb(tick_cb);
+  if (argc >= 3 && strcmp(argv[1], "--shots") == 0)
+    return run_shots(argv[2]);
+  if (argc >= 3 && strcmp(argv[1], "--zoom") == 0) {
+    g_zoom = atoi(argv[2]);
+    if (g_zoom < 1)
+      g_zoom = 1;
+  }
+  return run_window();
+}

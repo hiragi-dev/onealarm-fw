@@ -1,0 +1,7 @@
+.build/
+.vscode/
+build/
+dist/
+.clangd
+sim/build/
+sim/shots/

@@ -1,0 +1,263 @@
+/*
+ * OneAlarm の画面 (LVGL)。説明は ui.h を参照。
+ * 画面は 240x135 (StickS3 を横向きにした状態)。
+ */
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "lvgl.h"
+
+/* ---------- 色 ---------- */
+#define C_BG lv_color_hex(0x000000)
+#define C_TEXT lv_color_hex(0xFFFFFF)
+#define C_DIM lv_color_hex(0x8A8A8A)
+#define C_OFF lv_color_hex(0x4A4A4A)
+#define C_OK lv_color_hex(0x34C759)
+#define C_RING lv_color_hex(0xD70015)
+#define C_PAUSE lv_color_hex(0xFF9F0A)
+#define C_WARN lv_color_hex(0xFFD60A)
+#define C_SETUP lv_color_hex(0x0A2A6B)
+
+/* ---------- 通常画面 ---------- */
+static lv_obj_t *s_status_scr;
+static lv_obj_t *s_wifi, *s_mqtt, *s_count;
+static lv_obj_t *s_clock, *s_secs;
+static lv_obj_t *s_next_caption, *s_next;
+static lv_obj_t *s_bottom, *s_bottom_label;
+
+/* ---------- 確認ダイアログ ---------- */
+static lv_obj_t *s_confirm_scr;
+static lv_obj_t *s_confirm_title, *s_confirm_yes, *s_confirm_countdown;
+static lv_obj_t *s_confirm_bar;
+static int s_confirm_kind = -1;
+
+/* ---------- 設定画面 ---------- */
+static lv_obj_t *s_setup_scr;
+static lv_obj_t *s_setup_ssid, *s_setup_pass;
+
+/* ---------- 共通の部品 ---------- */
+static lv_obj_t *make_screen(lv_color_t bg) {
+  lv_obj_t *scr = lv_obj_create(NULL);
+  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(scr, bg, 0);
+  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_all(scr, 0, 0);
+  return scr;
+}
+
+static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font,
+                            lv_color_t color, const char *text) {
+  lv_obj_t *l = lv_label_create(parent);
+  lv_obj_set_style_text_font(l, font, 0);
+  lv_obj_set_style_text_color(l, color, 0);
+  lv_label_set_text(l, text);
+  return l;
+}
+
+/* 文字列が変わったときだけ書き換える (無駄な再描画を避ける) */
+static void set_text_if_changed(lv_obj_t *label, const char *text) {
+  const char *cur = lv_label_get_text(label);
+  if (cur == NULL || strcmp(cur, text) != 0)
+    lv_label_set_text(label, text);
+}
+
+static void load_if_needed(lv_obj_t *scr) {
+  if (lv_screen_active() != scr)
+    lv_screen_load(scr);
+}
+
+static void build_status(void) {
+  s_status_scr = make_screen(C_BG);
+
+  /* 上段: Wi-Fi / MQTT / アラーム件数 */
+  s_wifi = make_label(s_status_scr, &lv_font_montserrat_14, C_OFF,
+                      LV_SYMBOL_WIFI);
+  lv_obj_set_pos(s_wifi, 8, 4);
+  s_mqtt = make_label(s_status_scr, &lv_font_montserrat_12, C_OFF, "MQTT");
+  lv_obj_set_pos(s_mqtt, 30, 5);
+  s_count = make_label(s_status_scr, &lv_font_montserrat_14, C_DIM, "");
+  lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -8, 4);
+
+  /* 中段: 時計 */
+  s_clock = make_label(s_status_scr, &lv_font_montserrat_40, C_TEXT, "--:--");
+  lv_obj_set_pos(s_clock, 8, 22);
+  s_secs = make_label(s_status_scr, &lv_font_montserrat_20, C_DIM, "");
+  lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
+
+  /* 次のアラーム */
+  s_next_caption = make_label(s_status_scr, &lv_font_montserrat_12, C_DIM,
+                              "NEXT");
+  lv_obj_set_pos(s_next_caption, 8, 80);
+  s_next = make_label(s_status_scr, &lv_font_montserrat_20, C_TEXT, "");
+  lv_obj_set_pos(s_next, 48, 75);
+
+  /* 下段: 鳴動状態の帯 (鳴っていないときは操作のヒント) */
+  s_bottom = lv_obj_create(s_status_scr);
+  lv_obj_remove_flag(s_bottom, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(s_bottom, UI_WIDTH, 28);
+  lv_obj_align(s_bottom, LV_ALIGN_BOTTOM_MID, 0, 0);
+  lv_obj_set_style_radius(s_bottom, 0, 0);
+  lv_obj_set_style_border_width(s_bottom, 0, 0);
+  lv_obj_set_style_pad_all(s_bottom, 0, 0);
+  s_bottom_label = make_label(s_bottom, &lv_font_montserrat_12, C_DIM, "");
+  lv_obj_center(s_bottom_label);
+}
+
+static void build_confirm(void) {
+  s_confirm_scr = make_screen(C_BG);
+  lv_obj_set_style_border_color(s_confirm_scr, C_WARN, 0);
+  lv_obj_set_style_border_width(s_confirm_scr, 2, 0);
+
+  s_confirm_title = make_label(s_confirm_scr, &lv_font_montserrat_20, C_WARN,
+                               "");
+  lv_obj_set_pos(s_confirm_title, 14, 10);
+
+  s_confirm_yes = make_label(s_confirm_scr, &lv_font_montserrat_14, C_TEXT,
+                             "");
+  lv_obj_set_pos(s_confirm_yes, 14, 44);
+  lv_obj_t *no = make_label(s_confirm_scr, &lv_font_montserrat_14, C_TEXT,
+                            "B   cancel");
+  lv_obj_set_pos(no, 14, 64);
+
+  s_confirm_countdown = make_label(s_confirm_scr, &lv_font_montserrat_12,
+                                   C_DIM, "");
+  lv_obj_set_pos(s_confirm_countdown, 14, 92);
+
+  s_confirm_bar = lv_bar_create(s_confirm_scr);
+  lv_obj_set_size(s_confirm_bar, UI_WIDTH - 28, 6);
+  lv_obj_set_pos(s_confirm_bar, 14, 114);
+  lv_obj_set_style_bg_color(s_confirm_bar, C_OFF, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(s_confirm_bar, C_WARN, LV_PART_INDICATOR);
+}
+
+static void build_setup(void) {
+  s_setup_scr = make_screen(C_SETUP);
+
+  lv_obj_t *title = make_label(s_setup_scr, &lv_font_montserrat_20, C_TEXT,
+                               LV_SYMBOL_SETTINGS "  SETUP MODE");
+  lv_obj_set_pos(title, 8, 6);
+
+  lv_obj_t *l1 = make_label(s_setup_scr, &lv_font_montserrat_14, C_TEXT,
+                            "1. Join Wi-Fi");
+  lv_obj_set_pos(l1, 8, 38);
+  s_setup_ssid = make_label(s_setup_scr, &lv_font_montserrat_14, C_WARN, "");
+  lv_obj_set_pos(s_setup_ssid, 104, 38);
+  s_setup_pass = make_label(s_setup_scr, &lv_font_montserrat_12, C_DIM, "");
+  lv_obj_set_pos(s_setup_pass, 104, 56);
+
+  lv_obj_t *l2 = make_label(s_setup_scr, &lv_font_montserrat_14, C_TEXT,
+                            "2. Open 192.168.4.1");
+  lv_obj_set_pos(l2, 8, 78);
+  lv_obj_t *l3 = make_label(s_setup_scr, &lv_font_montserrat_14, C_TEXT,
+                            "3. Enter Wi-Fi & MQTT");
+  lv_obj_set_pos(l3, 8, 100);
+}
+
+void ui_init(void) {
+  build_status();
+  build_confirm();
+  build_setup();
+  lv_screen_load(s_status_scr);
+}
+
+void ui_show_status(const ui_status_t *s) {
+  char buf[32];
+  bool alert = s->ringing && !s->muted;
+
+  lv_obj_set_style_bg_color(s_status_scr, alert ? C_RING : C_BG, 0);
+
+  lv_obj_set_style_text_color(s_wifi, s->wifi_ok ? C_OK : C_OFF, 0);
+  lv_obj_set_style_text_color(s_mqtt, s->mqtt_ok ? C_OK : C_OFF, 0);
+
+  snprintf(buf, sizeof(buf), LV_SYMBOL_BELL " %u", s->alarm_count);
+  set_text_if_changed(s_count, buf);
+  lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -8, 4);
+
+  if (s->time_synced) {
+    snprintf(buf, sizeof(buf), "%02d:%02d", s->hour, s->min);
+    set_text_if_changed(s_clock, buf);
+    snprintf(buf, sizeof(buf), "%02d", s->sec);
+    set_text_if_changed(s_secs, buf);
+    lv_obj_set_style_text_color(s_clock, C_TEXT, 0);
+  } else {
+    set_text_if_changed(s_clock, "--:--");
+    set_text_if_changed(s_secs, "syncing");
+    lv_obj_set_style_text_color(s_clock, C_OFF, 0);
+  }
+  lv_obj_set_style_text_color(s_secs, alert ? C_TEXT : C_DIM, 0);
+  lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
+
+  if (s->next_alarm) {
+    set_text_if_changed(s_next, s->next_alarm);
+    lv_obj_set_style_text_color(s_next, C_TEXT, 0);
+  } else {
+    set_text_if_changed(s_next, "none");
+    lv_obj_set_style_text_color(s_next, C_OFF, 0);
+  }
+  lv_obj_set_style_text_color(s_next_caption, alert ? C_TEXT : C_DIM, 0);
+
+  /* 下の帯。止まらない理由が画面に出ないと、ボタンが壊れたように見える */
+  if (s->ringing) {
+    const char *text;
+    lv_color_t bg, fg = C_TEXT;
+    if (s->nfc_required) {
+      text = LV_SYMBOL_WARNING "  NFC REQUIRED";
+      bg = C_WARN;
+      fg = C_BG;
+    } else if (s->muted) {
+      text = LV_SYMBOL_PAUSE "  PAUSED";
+      bg = C_PAUSE;
+      fg = C_BG;
+    } else {
+      text = LV_SYMBOL_BELL "  RINGING";
+      bg = lv_color_hex(0x000000);
+    }
+    lv_obj_set_style_bg_color(s_bottom, bg, 0);
+    lv_obj_set_style_bg_opa(s_bottom, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(s_bottom_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(s_bottom_label, fg, 0);
+    set_text_if_changed(s_bottom_label, text);
+  } else {
+    lv_obj_set_style_bg_opa(s_bottom, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_font(s_bottom_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_bottom_label, C_OFF, 0);
+    set_text_if_changed(s_bottom_label, "hold B: setup");
+  }
+  lv_obj_center(s_bottom_label);
+
+  load_if_needed(s_status_scr);
+}
+
+void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec) {
+  char buf[32];
+  bool off = (kind == UI_CONFIRM_POWEROFF);
+
+  /* 開いた瞬間の残り秒数をバーの最大値にする */
+  if (lv_screen_active() != s_confirm_scr || s_confirm_kind != (int)kind) {
+    s_confirm_kind = (int)kind;
+    lv_bar_set_range(s_confirm_bar, 0, remain_sec > 0 ? remain_sec : 1);
+    set_text_if_changed(s_confirm_title,
+                        off ? LV_SYMBOL_POWER "  POWER OFF?"
+                            : LV_SYMBOL_SETTINGS "  SETUP MODE?");
+    set_text_if_changed(s_confirm_yes,
+                        off ? "A   yes, shut down" : "A   yes, open setup");
+  }
+
+  if (remain_sec < 0)
+    remain_sec = 0;
+  snprintf(buf, sizeof(buf), "auto cancel in %ds", remain_sec);
+  set_text_if_changed(s_confirm_countdown, buf);
+  lv_bar_set_value(s_confirm_bar, remain_sec, LV_ANIM_OFF);
+
+  load_if_needed(s_confirm_scr);
+}
+
+void ui_show_setup(const char *ap_ssid, const char *ap_pass) {
+  char buf[48];
+  set_text_if_changed(s_setup_ssid, ap_ssid);
+  snprintf(buf, sizeof(buf), "pass: %s", ap_pass);
+  set_text_if_changed(s_setup_pass, buf);
+  load_if_needed(s_setup_scr);
+}
