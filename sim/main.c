@@ -135,7 +135,16 @@ static int run_shots(const char *dir) {
   lv_refr_now(NULL);
   rc |= save_shot(dir, "10_connecting_off");
 
-  /* 比較のために残している従来の配置 */
+  /* 比較のために残している、時刻と次のアラームの左寄せ */
+  ui_set_clock_centered(false);
+  render(VIEW_STATUS, &ok, 0);
+  rc |= save_shot(dir, "l01_status");
+  render(VIEW_STATUS, &connecting, 0);
+  rc |= save_shot(dir, "l09_connecting");
+  render(VIEW_STATUS, &ringing, 0);
+  rc |= save_shot(dir, "l03_ringing");
+
+  /* 比較のために残している従来の配置。時刻と次のアラームも従来どおり左寄せにする */
   ui_set_layout(UI_LAYOUT_CLASSIC);
   render(VIEW_STATUS, &ok, 0);
   rc |= save_shot(dir, "c01_status");
@@ -147,6 +156,7 @@ static int run_shots(const char *dir) {
   render(VIEW_CONFIRM_SETUP, &ok, 10);
   rc |= save_shot(dir, "c07_confirm_setup");
   ui_set_layout(UI_LAYOUT_BUTTONS);
+  ui_set_clock_centered(true);
   return rc;
 }
 
@@ -164,6 +174,7 @@ static int g_ratio = 1;
 static const int PAD_PT = 16;
 
 static ui_layout_t g_layout = UI_LAYOUT_BUTTONS;
+static bool g_clock_centered = true;
 
 /* 本体のボタンの位置を、画面の周りの余白に描く。
  * UI_LAYOUT_BUTTONSは画面の真下にB、左にAが来る向き。従来の向きはその上下逆で、
@@ -247,6 +258,7 @@ static void print_help(void) {
        "  t time sync   a alarms\n"
        "  r ringing  p pause  n NFC required\n"
        "  l layout (buttons / classic). A is blue, B is gray around the screen\n"
+       "  c clock and next alarm alignment (centered / left)\n"
        "  Esc quit");
 }
 
@@ -265,6 +277,7 @@ static int run_window(void) {
                          LV_DISPLAY_RENDER_MODE_PARTIAL);
   ui_init();
   ui_set_layout(g_layout);
+  ui_set_clock_centered(g_clock_centered);
   SDL_SetWindowTitle(g_win, g_layout == UI_LAYOUT_CLASSIC ? "OneAlarm sim - classic"
                                                           : "OneAlarm sim - buttons");
   print_help();
@@ -308,6 +321,10 @@ static int run_window(void) {
       case SDLK_r: st.ringing = !st.ringing; break;
       case SDLK_p: st.muted = !st.muted; break;
       case SDLK_n: st.nfc_required = !st.nfc_required; break;
+      case SDLK_c:
+        g_clock_centered = !g_clock_centered;
+        ui_set_clock_centered(g_clock_centered);
+        break;
       case SDLK_l:
         g_layout = g_layout == UI_LAYOUT_CLASSIC ? UI_LAYOUT_BUTTONS : UI_LAYOUT_CLASSIC;
         ui_set_layout(g_layout);
@@ -347,7 +364,8 @@ int main(int argc, char **argv) {
   lv_tick_set_cb(tick_cb);
   if (argc >= 3 && strcmp(argv[1], "--shots") == 0)
     return run_shots(argv[2]);
-  /* --zoom N と --classic は順不同で指定できる。--classicは従来の配置で起動する */
+  /* --zoom N、--classic、--left は順不同で指定できる。--classicは従来の配置、
+   * --leftは時刻と次のアラームを従来の左寄せにして起動する */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--zoom") == 0 && i + 1 < argc) {
       g_zoom = atoi(argv[++i]);
@@ -355,6 +373,8 @@ int main(int argc, char **argv) {
         g_zoom = 1;
     } else if (strcmp(argv[i], "--classic") == 0) {
       g_layout = UI_LAYOUT_CLASSIC;
+    } else if (strcmp(argv[i], "--left") == 0) {
+      g_clock_centered = false;
     }
   }
   return run_window();

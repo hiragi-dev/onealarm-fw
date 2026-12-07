@@ -26,7 +26,7 @@ typedef enum {
 } ui_link_t;
 
 typedef struct {
-  /* falseの間は時刻の同期を試行中とみなし、syncingを点滅させる */
+  /* falseの間は時刻の同期を試行中とみなし、--:--を点滅させる */
   bool time_synced;
   int hour, min, sec;
 
@@ -70,6 +70,10 @@ void ui_init(void);
 
 /* 配置を切り替える。次にui_show_*を呼んだときに反映される */
 void ui_set_layout(ui_layout_t layout);
+
+/* 時刻と次のアラームを画面の横の中央にそろえるか。標準はtrueで、2026-12-07に決めた。
+ * falseは従来の左寄せで、比較のためにシミュレーターから使う */
+void ui_set_clock_centered(bool centered);
 
 /* 通常画面に切り替えて内容を更新する */
 void ui_show_status(const ui_status_t *s);

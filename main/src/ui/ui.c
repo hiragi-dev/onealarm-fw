@@ -35,6 +35,7 @@ static lv_obj_t *s_confirm_bar;
 static int s_confirm_kind = -1;
 
 static ui_layout_t s_layout = UI_LAYOUT_BUTTONS;
+static bool s_clock_centered = true;
 
 /* ---------- ボタンを指すタブ ----------
  * UI_LAYOUT_BUTTONSで、ボタンの案内を画面の辺に接したタブとして描く。
@@ -136,6 +137,9 @@ static void load_if_needed(lv_obj_t *scr) {
 
 /* 操作のヒントの文字の上端を帯の上端に合わせるための、ラベルの位置のずれ */
 #define HINT_TOP_OFFSET -2
+/* 左寄せのときの、次のアラームの見出しと値の左端 */
+#define NEXT_CAPTION_X 8
+#define NEXT_VALUE_X 48
 
 static void build_status(void) {
   s_status_scr = make_screen(C_BG);
@@ -163,9 +167,9 @@ static void build_status(void) {
   /* 次のアラーム */
   s_next_caption = make_label(s_status_scr, &lv_font_montserrat_12, C_DIM,
                               "NEXT");
-  lv_obj_set_pos(s_next_caption, 8, 80);
+  lv_obj_set_pos(s_next_caption, NEXT_CAPTION_X, 80);
   s_next = make_label(s_status_scr, &lv_font_montserrat_20, C_TEXT, "");
-  lv_obj_set_pos(s_next, 48, 75);
+  lv_obj_set_pos(s_next, NEXT_VALUE_X, 75);
 
   /* 下段: 鳴動状態の帯。鳴動していないときは操作のヒントを表示する */
   s_bottom = lv_obj_create(s_status_scr);
@@ -231,6 +235,26 @@ void ui_set_layout(ui_layout_t layout) {
   s_confirm_kind = -1;
 }
 
+void ui_set_clock_centered(bool centered) { s_clock_centered = centered; }
+
+/* 時と分だけを見て横の中央に置く。秒はその右に付けるだけで、位置の計算には含めない */
+static void center_clock(void) {
+  lv_obj_update_layout(s_clock);
+  lv_obj_set_x(s_clock, (UI_WIDTH - lv_obj_get_width(s_clock)) / 2);
+}
+
+/* 次のアラームの見出しと値を1つのまとまりとして横の中央に置く。
+ * 見出しの右端から値までの間隔は、左寄せのときと同じにする */
+static void center_next(void) {
+  lv_obj_update_layout(s_next_caption);
+  int32_t cap_w = lv_obj_get_width(s_next_caption);
+  int32_t gap = NEXT_VALUE_X - NEXT_CAPTION_X - cap_w;
+  int32_t w = cap_w + gap + lv_obj_get_width(s_next);
+  int32_t x = (UI_WIDTH - w) / 2;
+  lv_obj_set_x(s_next_caption, x);
+  lv_obj_set_x(s_next, x + cap_w + gap);
+}
+
 void ui_init(void) {
   build_status();
   build_confirm();
@@ -259,12 +283,17 @@ void ui_show_status(const ui_status_t *s) {
     lv_obj_set_style_text_color(s_clock, C_TEXT, 0);
   } else {
     set_text_if_changed(s_clock, "--:--");
-    set_text_if_changed(s_secs, "syncing");
+    /* 点滅する--:--だけで同期中と分かるため、秒の位置には何も出さない */
+    set_text_if_changed(s_secs, "");
     lv_obj_set_style_text_color(s_clock, C_OFF, 0);
   }
   lv_obj_set_style_text_color(s_secs, alert ? C_TEXT : C_DIM, 0);
+  if (s_clock_centered)
+    center_clock();
+  else
+    lv_obj_set_x(s_clock, 8);
   lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
-  /* 時刻の同期を試行中は、--:--とsyncingを点滅させる */
+  /* 時刻の同期を試行中は、--:--を点滅させる */
   set_blink(s_clock, !s->time_synced);
   set_blink(s_secs, !s->time_synced);
 
@@ -276,6 +305,12 @@ void ui_show_status(const ui_status_t *s) {
     lv_obj_set_style_text_color(s_next, C_OFF, 0);
   }
   lv_obj_set_style_text_color(s_next_caption, alert ? C_TEXT : C_DIM, 0);
+  if (s_clock_centered) {
+    center_next();
+  } else {
+    lv_obj_set_x(s_next_caption, NEXT_CAPTION_X);
+    lv_obj_set_x(s_next, NEXT_VALUE_X);
+  }
 
   /* 下段の帯。停止できない理由を表示しないと、ボタンの故障と区別できない */
   if (s->ringing) {
