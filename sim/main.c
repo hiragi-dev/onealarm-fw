@@ -126,14 +126,14 @@ static int run_shots(const char *dir) {
   rc |= save_shot(dir, "08_setup");
   render(VIEW_STATUS, &connecting, 0);
   rc |= save_shot(dir, "09_connecting");
-  /* 点滅で最も薄くなる500ms後の画面も残す */
+  /* 点滅の消灯中にあたる750ms後の画面も残す */
   uint32_t start = SDL_GetTicks();
-  while (SDL_GetTicks() - start < 500) {
+  while (SDL_GetTicks() - start < 750) {
     lv_timer_handler();
     SDL_Delay(5);
   }
   lv_refr_now(NULL);
-  rc |= save_shot(dir, "10_connecting_dim");
+  rc |= save_shot(dir, "10_connecting_off");
   return rc;
 }
 

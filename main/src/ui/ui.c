@@ -67,7 +67,8 @@ static void set_text_if_changed(lv_obj_t *label, const char *text) {
  * 接続や時刻同期を試行中の表示を点滅させ、処理が進行中であることを示す。
  * 点滅はLVGLのアニメーションで行うため、loopが停止している間は点滅も止まる */
 #define BLINK_PERIOD_MS 500
-#define BLINK_MIN_OPA LV_OPA_20
+/* 消灯中の不透明度。中間の濃さを経由せず、点灯と消灯を切り替える */
+#define BLINK_MIN_OPA LV_OPA_TRANSP
 
 static void blink_exec(void *obj, int32_t v) {
   lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
@@ -84,6 +85,8 @@ static void set_blink(lv_obj_t *obj, bool on) {
     lv_anim_set_var(&a, obj);
     lv_anim_set_exec_cb(&a, blink_exec);
     lv_anim_set_values(&a, LV_OPA_COVER, BLINK_MIN_OPA);
+    /* 500msの間は値を保ち、期間の終わりに切り替える */
+    lv_anim_set_path_cb(&a, lv_anim_path_step);
     lv_anim_set_duration(&a, BLINK_PERIOD_MS);
     lv_anim_set_playback_duration(&a, BLINK_PERIOD_MS);
     lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
