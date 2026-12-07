@@ -164,7 +164,7 @@ static const uint32_t PM1_DEBOUNCE_MS = 120;
 // 確認ダイアログの表示時間。単位はミリ秒。操作がなければキャンセルとして扱う
 static const uint32_t CONFIRM_TIMEOUT_MS = 10000;
 // BtnBをこの時間押し続けると、設定モードの確認ダイアログを表示する
-static const uint32_t SETUP_HOLD_MS = 3000;
+static const uint32_t SETUP_HOLD_MS = 1500;
 
 // 確認ダイアログの種類。CONFIRM_NONEは非表示を表す
 enum confirm_t : uint8_t {
