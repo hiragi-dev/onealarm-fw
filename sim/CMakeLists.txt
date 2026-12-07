@@ -1,4 +1,4 @@
-# OneAlarm UI シミュレーター (Mac / SDL2)
+# OneAlarmのUIシミュレーター。MacでSDL2を使用する
 #   cmake -S sim -B sim/build && cmake --build sim/build -j
 #   ./sim/build/onealarm_sim
 cmake_minimum_required(VERSION 3.16)
@@ -14,8 +14,8 @@ set(LV_CONF_BUILD_DISABLE_EXAMPLES ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_DEMOS ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "" FORCE)
 
-# 実機ビルドが使う Arduino の LVGL (lvgl@9.2.2) をそのまま使い、版ずれを防ぐ。
-# 無ければ同じ版を GitHub から取ってくる。
+# 実機ビルドで使用するArduinoのlvgl@9.2.2をそのまま使用し、バージョンの不一致を防ぐ。
+# 存在しなければ同じバージョンをGitHubから取得する。
 set(LVGL_DIR "$ENV{HOME}/Documents/Arduino/libraries/lvgl" CACHE PATH "LVGL source")
 if(EXISTS "${LVGL_DIR}/CMakeLists.txt")
   message(STATUS "LVGL: ${LVGL_DIR}")
@@ -28,9 +28,9 @@ else()
   FetchContent_MakeAvailable(lvgl)
 endif()
 
-# lv_conf.h の中で SDL ドライバを有効にする目印
+# lv_conf.hでSDLドライバを有効にするための定義
 target_compile_definitions(lvgl PUBLIC ONEALARM_SIM=1)
-# <SDL2/SDL.h> で読めるように SDL2 の一つ上のディレクトリも足す
+# <SDL2/SDL.h>で読み込めるよう、SDL2の1つ上のディレクトリもインクルードパスに追加する
 get_target_property(_sdl_inc SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
 foreach(_d ${_sdl_inc})
   get_filename_component(_parent "${_d}" DIRECTORY)
@@ -38,7 +38,7 @@ foreach(_d ${_sdl_inc})
 endforeach()
 target_link_libraries(lvgl PUBLIC SDL2::SDL2)
 
-# 画面のコードは実機とまったく同じファイルを使う
+# 画面のコードは実機と同じファイルを使用する
 add_executable(onealarm_sim
   main.c
   ../main/src/ui/ui.c)

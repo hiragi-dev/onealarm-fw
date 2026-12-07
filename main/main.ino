@@ -1,41 +1,41 @@
 /*
- * eager-alarm-edge for M5StickS3
+ * OneAlarmのM5StickS3用ファームウェア
  * -------------------------------------------------------------------------
- * hiragi-dev/eager-alarm-edge (Rust / Raspberry Pi) の MQTT API v2 を
- * M5StickS3 (ESP32-S3) 上に移植したもの。
+ * Raspberry Pi向けのRust実装hiragi-dev/eager-alarm-edgeのMQTT API v2を、
+ * ESP32-S3を搭載したM5StickS3に移植したもの。
  *
- *   - MQTT over TLS で eager-alarm/<device_id>/command を購読
- *   - add / edit / delete / list / pause / stop / status / ringing_status
- *   - 曜日繰り返しアラーム (time + days_of_week + is_enabled + stop_method_id)
- *   - 鳴動は内蔵スピーカー (ES8311 + AW8737) で1秒ごとにビープ
- *   - アラーム設定と鳴動状態は NVS に保存し、再起動後に復元 (alarms.json 相当)
+ *   - MQTT over TLSでeager-alarm/<device_id>/commandを購読する
+ *   - 対応するコマンドはadd、edit、delete、list、pause、stop、status、ringing_status
+ *   - 曜日で繰り返すアラーム。項目はtime、days_of_week、is_enabled、stop_method_id
+ *   - 鳴動時は内蔵スピーカーで1秒ごとにビープ音を鳴らす。スピーカーの部品はES8311とAW8737
+ *   - アラームの設定と鳴動状態はNVSに保存し、再起動後に復元する。Rust版のalarms.jsonに相当する
  *
  * 必要なもの:
- *   ボードマネージャ  M5Stack >= 3.2.5 / ボード = M5StickS3
- *   ライブラリ        M5Unified >= 0.2.12, M5GFX >= 0.2.18,
- *                     PubSubClient (knolleary), ArduinoJson >= 7.0,
- *                     WiFiManager (tzapu) >= 2.0.17
+ *   ボードマネージャ: M5Stack 3.2.5以上。ボードはM5StickS3
+ *   ライブラリ: M5Unified 0.2.12以上、M5GFX 0.2.18以上、
+ *               knolleary版PubSubClient、ArduinoJson 7.0以上、
+ *               tzapu版WiFiManager 2.0.17以上、lvgl 9.2.2
  *
  * 初期設定:
- *   シークレットはビルドに含まれない。未設定で起動すると本体が
- *   SoftAP (SSID: OneAlarm-Setup / パスワード: onealarm) を立てるので、
- *   スマホ等で接続し http://192.168.4.1 の設定ページから
- *   WiFi / MQTT ホスト / ユーザー / パスワード / Device ID を入力する。
- *   値は NVS に保存され、以降は通常起動する。
- *   Aボタンを押しながら電源投入 (約2秒保持) で設定ページを再度開ける。
- *   通常画面からは Bボタンを3秒長押し → 確認ダイアログ → Aボタンで承認、でも入れる
- *   (アラーム鳴動中は誤操作防止のため受け付けない)。
+ *   シークレットはビルドに含まれない。未設定の状態で起動すると、本体がSSIDが
+ *   OneAlarm-Setup、パスワードがonealarmのSoftAPを起動する。スマートフォンなどで
+ *   接続し、http://192.168.4.1の設定ページからWi-Fi、MQTTのホスト、ユーザー、
+ *   パスワード、Device IDを入力する。
+ *   値はNVSに保存され、以降は通常どおり起動する。
+ *   Aボタンを押しながら電源を入れ、約2秒保持すると設定ページを再度開ける。
+ *   通常画面からは、Bボタンを3秒長押しして確認ダイアログを表示し、Aボタンで承認しても開ける。
+ *   アラームの鳴動中は誤操作を防ぐため受け付けない。
  *
  * 電源:
- *   電源ボタン単独では電源が切れない (PM1 のレジスタでシングルクリック=リセット、
- *   ダブルクリック=電源OFF を無効化している)。電源を切るには電源ボタンを
- *   ダブルクリックして確認ダイアログを出し、Aボタンで承認する。
- *   Bボタンまたは10秒放置でキャンセル。
- *   書き換え不能にならないよう、電源ボタン長押しのダウンロードモードは残してある。
- *   ただしアラーム鳴動中だけは電源ボタンを完全に殺す (ダウンロードモードも封鎖し、
- *   ダブルクリックの確認ダイアログも出さない)。塞いだままフリーズすると
- *   復旧できなくなるので、PM1 のウォッチドッグを併用して loop が 60 秒止まったら
- *   PM1 側からリセットさせる。鳴動が 30 分続いた場合も保険でロックを解除する。
+ *   電源ボタンを押すだけでは電源が切れない。PM1のレジスタで、シングルクリックによる
+ *   リセットとダブルクリックによる電源OFFを無効化している。電源を切るには、電源ボタンを
+ *   ダブルクリックして確認ダイアログを表示し、Aボタンで承認する。
+ *   Bボタンを押すか、10秒間操作がなければキャンセルする。
+ *   書き換えができなくなる事態を防ぐため、電源ボタンの長押しによるダウンロードモードは残している。
+ *   ただしアラームの鳴動中に限り、電源ボタンを完全に無効化する。ダウンロードモードへの
+ *   移行も禁止し、ダブルクリックの確認ダイアログも表示しない。この状態でフリーズすると
+ *   復旧できなくなるため、PM1のウォッチドッグを併用し、loopが60秒停止した場合は
+ *   PM1がリセットを実行する。鳴動が30分続いた場合も、予防措置としてロックを解除する。
  * -------------------------------------------------------------------------
  */
 
@@ -53,41 +53,47 @@
 #include <vector>
 
 #include <lvgl.h>
-#include "src/ui/ui.h" // 画面の中身。sim/ のシミュレーターと共通
+// 画面の描画処理。sim/のシミュレーターと共通
+#include "src/ui/ui.h"
 
 // ===================== ユーザー設定 =====================
-// WiFi / MQTT の資格情報はビルドに焼き込まず、SoftAP の設定ページから
-// NVS (namespace "config") に保存する。WiFi の SSID/パスワードは
-// WiFiManager が ESP32 の WiFi 設定領域に永続化する。
+// Wi-FiとMQTTの資格情報はビルドに含めず、SoftAPの設定ページから
+// NVSのnamespace "config"に保存する。Wi-FiのSSIDとパスワードは、
+// WiFiManagerがESP32のWi-Fi設定領域に保存する。
 static const char *SETUP_AP_SSID = "OneAlarm-Setup";
-static const char *SETUP_AP_PASS = "onealarm"; // 設定ページの覗き見防止 (8文字以上必須)
+// 設定ページの覗き見を防ぐ。8文字以上が必須
+static const char *SETUP_AP_PASS = "onealarm";
 
 struct AppConfig {
-  String mqttHost;          // 例: xxxx.s1.eu.hivemq.cloud
-  uint16_t mqttPort = 8883; // MQTT over TLS
+  // 例: xxxx.s1.eu.hivemq.cloud
+  String mqttHost;
+  // MQTT over TLSのポート
+  uint16_t mqttPort = 8883;
   String mqttUser;
   String mqttPass;
-  String deviceId = "sticks3"; // トピックの {device_id}。Pi と同時に動かすなら別の値に
+  // トピックの{device_id}。Raspberry Pi版と同時に動作させる場合は別の値にする
+  String deviceId = "sticks3";
 };
 static AppConfig g_cfg;
 
-// タイムゾーン (POSIX TZ 形式)。JST は "JST-9"
+// POSIX TZ形式のタイムゾーン。JSTは"JST-9"
 static const char *TZ_INFO = "JST-9";
 static const char *NTP1 = "ntp.nict.jp";
 static const char *NTP2 = "pool.ntp.org";
 
-// スピーカー音量。バッテリー駆動時は 75% 未満推奨 (=190 以下)
+// スピーカーの音量。バッテリー駆動時は75%未満、つまり190以下を推奨
 static const uint8_t SPK_VOLUME = 150;
 
-// 再起動時に鳴動状態を復元する猶予 (秒)。
-// 電源断の直前に鳴っていたアラームは、鳴り始めからこの秒数以内なら復帰後も鳴り続ける
-// (瞬断で目覚ましが黙ってしまうのを防ぐため)。これを超えたものは「もう時間が過ぎた
-// アラーム」とみなして復元せず、次回の予定に回す。
-// 0 にすると鳴動状態を一切復元しない (Rust 版は無条件に復元する)。
-static const time_t RINGING_RESUME_GRACE_SEC = 300; // 5 分
+// 再起動時に鳴動状態を復元する猶予の秒数。
+// 電源が切れる直前に鳴動していたアラームは、鳴動開始からこの秒数以内であれば復帰後も鳴動を続ける。
+// 瞬間的な停電で目覚ましが停止するのを防ぐため。この秒数を超えたものは時刻を過ぎたアラームとみなし、
+// 復元せずに次回の予定に回す。
+// 0にすると鳴動状態を一切復元しない。Rust版は無条件に復元する。
+// 300秒は5分
+static const time_t RINGING_RESUME_GRACE_SEC = 300;
 
-// 1 = ESP32 内蔵のルート証明書バンドルで検証 (推奨)
-// 0 = 証明書検証なし (動作確認用。本番では使わない)
+// 1: ESP32内蔵のルート証明書バンドルで検証する。推奨
+// 0: 証明書を検証しない。動作確認用で、本番では使用しない
 #define USE_CERT_BUNDLE 1
 #if USE_CERT_BUNDLE
 extern const uint8_t
@@ -98,96 +104,112 @@ extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 
 // ---------- アラームモデル ----------
 struct Alarm {
-  String id; // UUID v4
+  // UUID v4
+  String id;
   uint8_t hour = 0;
   uint8_t minute = 0;
-  uint8_t days = 0; // bit n = tm_wday n (bit0=Sun ... bit6=Sat)
+  // ビットnがtm_wdayのnに対応する。bit0が日曜、bit6が土曜
+  uint8_t days = 0;
   bool enabled = true;
   bool hasStopMethod = false;
-  String stopMethodId; // hasStopMethod == false なら null 扱い
+  // hasStopMethodがfalseの場合はnullとして扱う
+  String stopMethodId;
 
-  time_t nextWakeup = 0; // 0 = スケジュールなし
+  // 0はスケジュールなしを表す
+  time_t nextWakeup = 0;
   bool ringing = false;
-  time_t ringingSince = 0; // 鳴り始めた予定時刻 (ringing == false なら 0)
+  // 鳴動を開始した予定時刻。ringingがfalseなら0
+  time_t ringingSince = 0;
  
-  bool isNfcEnabled; // NFCを使った二要素認証のアラームかどうか
-  bool isNfcVerified; // NFC認証が成功したかどうか
+  // NFCを使用した二要素認証のアラームかどうか
+  bool isNfcEnabled;
+  // NFC認証に成功したかどうか
+  bool isNfcVerified;
 };
 
 static std::vector<Alarm> g_alarms;
 
-// NVS から読んだ鳴動状態の復元待ち。時刻が確定してから restoreRinging()
-// で判定する
+// NVSから読み込んだ、復元待ちの鳴動状態。時刻が確定してからrestoreRinging()で判定する
 struct RingRestore {
   String id;
   time_t since;
 };
 static std::vector<RingRestore> g_ringRestore;
 
-// NTP 同期後のスケジュール組み直しが済んだか。済むまでアラームは発火させない
+// NTP同期後にスケジュールを再計算したかどうか。再計算が完了するまでアラームを発火しない
 static bool g_scheduleReady = false;
 
-// pause によるミュート期間 (Rust の MuteStatus 相当)
+// pauseによるミュート期間。Rust版のMuteStatusに相当する
 static bool g_muteActive = false;
 static uint32_t g_muteUntilMs = 0;
 
-// 電源ボタン (M5PM1) の制御。
-// M5StickS3 の電源ボタンは ESP32-S3 ではなく PMIC (M5PM1) 側のハードが処理する
-// ため、ファームウェア側でボタンを無視しても電源は落ちてしまう。PM1 のレジスタで
-// 「シングルクリック=リセット」「ダブルクリック=電源OFF」を無効化し、ダブルクリックは
-// 割り込みフラグとしてだけ受け取って、UI の確認ダイアログ経由でのみ電源を切る。
-// 長押し→ダウンロードモード (DL_LOCK) はあえて塞がない。塞ぐと書き換え不能になる。
-static const uint8_t PM1_REG_IRQ_STATUS3 = 0x42; // [2]ダブル [1]ウェイク [0]シングル。0 書き込みでクリア
-static const uint8_t PM1_REG_BTN_STATUS = 0x48; // [7] BTN_FLAG (読むと自動クリア) [0] BTN_STATE
-static const uint8_t PM1_REG_BTN_CFG_1 = 0x49;  // [7] DL_LOCK [0] SINGLE_RST_DIS
-static const uint8_t PM1_REG_BTN_CFG_2 = 0x4A;  // [0] DOUBLE_OFF_DIS
+// 電源ボタンを処理するM5PM1の制御。
+// M5StickS3の電源ボタンは、ESP32-S3ではなくPMICのM5PM1が処理する。そのため、
+// ファームウェアでボタンの入力を無視しても電源は切れる。PM1のレジスタで
+// シングルクリックによるリセットとダブルクリックによる電源OFFを無効化し、ダブルクリックは
+// 割り込みフラグとしてだけ受け取り、UIの確認ダイアログを経由した場合にのみ電源を切る。
+// 長押しによるダウンロードモードへの移行は、DL_LOCKを設定せず意図的に許可している。禁止すると書き換えができなくなる。
+// [2]ダブル、[1]ウェイク、[0]シングル。0を書き込むとクリアされる
+static const uint8_t PM1_REG_IRQ_STATUS3 = 0x42;
+// [7]BTN_FLAGは読み出すと自動でクリアされる。[0]はBTN_STATE
+static const uint8_t PM1_REG_BTN_STATUS = 0x48;
+// [7] DL_LOCK [0] SINGLE_RST_DIS
+static const uint8_t PM1_REG_BTN_CFG_1 = 0x49;
+// [0] DOUBLE_OFF_DIS
+static const uint8_t PM1_REG_BTN_CFG_2 = 0x4A;
 static const uint8_t PM1_BTN_FLAG = 1 << 7;
 static const uint8_t PM1_BTN_STATE = 1 << 0;
 static const uint8_t PM1_SINGLE_RST_DIS = 1 << 0;
 static const uint8_t PM1_DOUBLE_OFF_DIS = 1 << 0;
-static const uint8_t PM1_BTN_CFG1_DL_LOCK = 1 << 7; // 立てるとDLモード封鎖
-static const uint8_t PM1_REG_WDT_CNT = 0x0A;   // ウォッチドッグ残り秒数。0 = 無効
-static const uint8_t PM1_REG_WDT_KEY = 0x0B;   // 0xA5 を書いて餌やり
+// 設定するとダウンロードモードへの移行を禁止する
+static const uint8_t PM1_BTN_CFG1_DL_LOCK = 1 << 7;
+// ウォッチドッグの残り秒数。0で無効
+static const uint8_t PM1_REG_WDT_CNT = 0x0A;
+// 0xA5を書き込むとウォッチドッグのカウンタがリセットされる
+static const uint8_t PM1_REG_WDT_KEY = 0x0B;
 static const uint8_t PM1_WDT_FEED_KEY = 0xA5;
 
-// 鳴動中は電源ボタンを完全に殺す (ダウンロードモードへの移行も塞ぐ)。
-// 塞いだままフリーズすると復旧手段がバッテリー放電待ちしか無くなるので、
-// PM1 のウォッチドッグを必ずセットで動かし、loop が止まったら PM1 側から
-// リセットさせる。鳴動状態は NVS に残るので、復帰後もアラームは鳴り続ける。
+// 鳴動中は電源ボタンを完全に無効化し、ダウンロードモードへの移行も禁止する。
+// この状態でフリーズすると、復旧手段がバッテリーの放電を待つことしかなくなる。
+// そのためPM1のウォッチドッグを必ず併用し、loopが停止したらPM1が
+// リセットを実行する。鳴動状態はNVSに残るため、復帰後もアラームは鳴動を続ける。
 static const uint8_t RING_LOCK_WDT_SEC = 60;
-// 鳴りっぱなしでも、この時間を超えたらロックを解除する (最後の保険)
+// 鳴動が続いていても、この時間を超えたらロックを解除する。最後の予防措置
 static const uint32_t RING_LOCK_MAX_MS = 30UL * 60UL * 1000UL;
 
-// ダブルクリックの判定は PM1 に任せず自前で行う (理由は powerButtonDoubleClicked のコメント)
-static const uint32_t PM1_DOUBLE_WINDOW_MS = 800; // この間隔以内の2回押しをダブルクリックとみなす
-static const uint32_t PM1_DEBOUNCE_MS = 120;      // これ未満の間隔はチャタリング扱い
+// ダブルクリックはPM1の判定を使用せず、ファームウェアで判定する。理由はpowerButtonTaskのコメントを参照
+// この間隔以内に2回押されたらダブルクリックとみなす
+static const uint32_t PM1_DOUBLE_WINDOW_MS = 800;
+// これ未満の間隔はチャタリングとして扱う
+static const uint32_t PM1_DEBOUNCE_MS = 120;
 
-// 確認ダイアログを出しておく時間 (ミリ秒)。無操作ならキャンセル扱い
+// 確認ダイアログの表示時間。単位はミリ秒。操作がなければキャンセルとして扱う
 static const uint32_t CONFIRM_TIMEOUT_MS = 10000;
-// BtnB をこの時間押し続けると設定モードの確認ダイアログを出す
+// BtnBをこの時間押し続けると、設定モードの確認ダイアログを表示する
 static const uint32_t SETUP_HOLD_MS = 3000;
 
-// 確認ダイアログの種類。CONFIRM_NONE = 非表示
+// 確認ダイアログの種類。CONFIRM_NONEは非表示を表す
 enum confirm_t : uint8_t {
   CONFIRM_NONE = 0,
   CONFIRM_POWEROFF,
   CONFIRM_SETUP,
 };
 static confirm_t g_confirm = CONFIRM_NONE;
-static uint32_t g_confirmUntil = 0; // ダイアログの期限 (millis)
+// ダイアログの期限。millis()の値
+static uint32_t g_confirmUntil = 0;
 
-// 監視タスクから loop への受け渡し
+// 監視タスクからloopへの受け渡し用
 static volatile bool g_powerOffRequested = false;
 static volatile bool g_setupRequested = false;
-// ダイアログの承認用。loop が詰まっていても押下を取りこぼさないよう
-// タスク側でもエッジを拾う
+// ダイアログの承認用。loopが停止していても押下を検出できるよう、
+// 監視タスクでもエッジを検出する
 static volatile bool g_btnAEdge = false;
 
-// M5StickS3 の本体ボタン。押下で Low。M5.update() は loop が詰まると呼ばれず
-// 長押しを取りこぼすので、監視タスクでは GPIO を直接読む
+// M5StickS3の本体ボタン。押下中はLowになる。loopが停止するとM5.update()が呼び出されず
+// 長押しを検出できないため、監視タスクではGPIOを直接読み取る
 static const uint8_t BTN_A_GPIO = 11;
 static const uint8_t BTN_B_GPIO = 12;
-// PM1 の I2C アクセスを監視タスクと loop で排他する
+// PM1へのI2Cアクセスを、監視タスクとloopの間で排他制御する
 static SemaphoreHandle_t g_pm1Mutex = nullptr;
 
 static WiFiClientSecure g_net;
@@ -196,13 +218,14 @@ static Preferences g_prefs;
 
 static String T_COMMAND, T_ALARMS, T_STATUS, T_RINGING;
 
-// callback 内では publish せず、ここに積んで loop() で処理する
+// callbackの中ではpublishせず、ここに追加してloop()で処理する
 static std::vector<String> g_pending;
 
 // ---------- ユーティリティ ----------
 static const char *WD_NAMES[7] = {"Sun", "Mon", "Tue", "Wed",
                                   "Thu", "Fri", "Sat"};
-static const int WD_ORDER[7] = {1, 2, 3, 4, 5, 6, 0}; // 出力は Mon..Sun 順
+// 出力はMonからSunの順
+static const int WD_ORDER[7] = {1, 2, 3, 4, 5, 6, 0};
 
 static int wdayFromName(const char *s) {
   for (int i = 0; i < 7; i++) {
@@ -227,7 +250,8 @@ static String makeUuidV4() {
 }
 
 static bool timeIsSynced() {
-  return time(nullptr) > 1700000000; // 2023-11 以降なら同期済みとみなす
+  // 2023年11月以降であれば同期済みとみなす
+  return time(nullptr) > 1700000000;
 }
 
 static bool isMuted() {
@@ -249,10 +273,10 @@ static Alarm *findAlarm(const String &id) {
 }
 
 /*
- * 次の発火時刻を求める。Rust 版 Alarm::next_wakeup_from と同じ挙動:
- *   - 無効 or 曜日が空なら発火しない
- *   - 1秒の猶予を持たせ、わずかに過去の時刻は "今すぐ発火" とみなす
- *   - その場合の発火時刻は from (=now) 側に丸める
+ * 次の発火時刻を求める。Rust版のAlarm::next_wakeup_fromと同じ動作:
+ *   - 無効、または曜日が空なら発火しない
+ *   - 1秒の猶予を設け、わずかに過去の時刻は直ちに発火する時刻とみなす
+ *   - その場合の発火時刻は、fromに渡された現在時刻に丸める
  */
 static time_t computeNextWakeup(const Alarm &a, time_t from) {
   if (!a.enabled || a.days == 0)
@@ -269,7 +293,8 @@ static time_t computeNextWakeup(const Alarm &a, time_t from) {
     cand.tm_sec = 0;
     cand.tm_isdst = -1;
 
-    time_t c = mktime(&cand); // ここで日付が正規化される
+    // ここで日付が正規化される
+    time_t c = mktime(&cand);
     if (c == (time_t)-1)
       continue;
 
@@ -278,7 +303,8 @@ static time_t computeNextWakeup(const Alarm &a, time_t from) {
     if ((a.days & (1 << norm.tm_wday)) == 0)
       continue;
 
-    if (c + 1 > from) { // candidate + tolerance > now
+    // candidate + tolerance > now
+    if (c + 1 > from) {
       return (c > from) ? c : from;
     }
   }
@@ -291,7 +317,7 @@ static void rescheduleAll(time_t from) {
   }
 }
 
-// ---------- 永続化 (Rust の alarms.json 相当 / NVS に保存) ----------
+// ---------- 永続化。NVSに保存し、Rust版のalarms.jsonに相当する ----------
 static void alarmToJson(const Alarm &a, JsonObject o) {
   o["id"] = a.id;
   char t[6];
@@ -318,7 +344,7 @@ static void persistState() {
   JsonArray arr = doc["alarms"].to<JsonArray>();
   for (const auto &a : g_alarms)
     alarmToJson(a, arr.add<JsonObject>());
-  // 鳴動中のアラームは「いつ鳴り始めたか」も残す (再起動時の復元判定に使う)
+  // 鳴動中のアラームは鳴動開始時刻も保存する。再起動時の復元判定に使用する
   JsonArray ring = doc["ringing"].to<JsonArray>();
   for (const auto &a : g_alarms) {
     if (!a.ringing)
@@ -330,7 +356,8 @@ static void persistState() {
 
   String out;
   serializeJson(doc, out);
-  g_prefs.putString("state", out); // NVS の文字列上限に注意 (~4000 バイト)
+  // NVSの文字列の上限は約4000バイト
+  g_prefs.putString("state", out);
 }
 
 static void loadState() {
@@ -364,9 +391,9 @@ static void loadState() {
     g_alarms.push_back(a);
   }
 
-  // 終了時に鳴動中だったアラーム。ここでは ringing を立てない:
-  // NTP 同期前は「もう時間が過ぎたアラームか」を判定できないため、
-  // 時刻が確定してから restoreRinging() で判断する
+  // 終了時に鳴動中だったアラーム。ここではringingをtrueにしない。
+  // NTP同期前は、時刻を過ぎたアラームかどうかを判定できないため、
+  // 時刻が確定してからrestoreRinging()で判定する
   for (JsonObjectConst o : doc["ringing"].as<JsonArrayConst>()) {
     const char *id = o["id"];
     if (!id)
@@ -376,12 +403,11 @@ static void loadState() {
 }
 
 /*
- * 再起動前に鳴っていたアラームの鳴動を復元する。時計が確定してから一度だけ呼ぶこと。
- * Rust 版 (with_ringer_and_store) は ringing_ids を無条件に start_ringing
- * するが、 こちらは鳴り始めから RINGING_RESUME_GRACE_SEC
- * 以内のものだけを復元する。
- * 電源が落ちている間に時刻が過ぎてしまったアラームは起動直後に鳴り出さず、
- * 次回の予定 (computeNextWakeup) に回る。
+ * 再起動前に鳴動していたアラームの鳴動を復元する。時刻が確定してから一度だけ呼び出すこと。
+ * Rust版のwith_ringer_and_storeはringing_idsを無条件にstart_ringingするが、
+ * こちらは鳴動開始からRINGING_RESUME_GRACE_SEC以内のものだけを復元する。
+ * 電源が切れている間に時刻を過ぎたアラームは、起動直後には鳴動せず、
+ * computeNextWakeupで求めた次回の予定に回る。
  */
 static void restoreRinging() {
   time_t now = time(nullptr);
@@ -444,14 +470,15 @@ static void stopAllRinging() {
   for (auto &a : g_alarms) {
     if (a.ringing) {
       a.ringing = false;
-      a.isNfcVerified = false; // 停止時に NFC 認証をリセットする
+      // 停止時にNFC認証をリセットする
+      a.isNfcVerified = false;
       a.ringingSince = 0;
       stopped.push_back(a.id);
     }
   }
 
-  // 今止めたアラームだけ +2 秒を起点にして、猶予1秒以内での即再発火を防ぐ。
-  // 待機中だったアラームは now を起点に通常どおり組み直す。
+  // 停止したアラームだけは現在時刻の2秒後を起点にし、1秒の猶予による即時の再発火を防ぐ。
+  // 待機中だったアラームは、nowを起点に通常どおり再計算する。
   time_t now = time(nullptr);
   for (auto &a : g_alarms) {
     bool wasRinging =
@@ -461,7 +488,7 @@ static void stopAllRinging() {
   persistState();
 }
 
-// アラーム1件を JSON から組み立てる (add / edit 共通)
+// JSONからアラーム1件を作成する。addとeditで共通
 static bool parseAlarmFields(JsonDocument &doc, Alarm &a) {
   const char *t = doc["time"];
   if (!t || strlen(t) < 4)
@@ -493,9 +520,9 @@ static bool parseAlarmFields(JsonDocument &doc, Alarm &a) {
   return true;
 }
 
-// 鳴動中のアラームに、NFC 必須なのに未認証のものが 1 つでも混ざっていないか。
-// 「最初に見つかった鳴動中のアラーム」だけを見ると、NFC なしのアラームが先に
-// ヒットしたときに NFC 必須のアラームを素通りで黙らせられてしまう
+// 鳴動中のアラームに、NFCが必須で未認証のものが1つでも含まれているかを判定する。
+// 最初に見つかった鳴動中のアラームだけを判定すると、NFCなしのアラームが先に
+// 見つかった場合に、NFCが必須のアラームが認証なしで停止されてしまう
 static bool nfcGateBlocking() {
   for (const auto &a : g_alarms) {
     if (a.ringing && a.isNfcEnabled && !a.isNfcVerified)
@@ -538,9 +565,11 @@ static void handleCommand(const String &payload) {
       return;
     Alarm *old = findAlarm(a.id);
     if (old) {
-      *old = a; // 全置換 (フィールドのマージはしない)
+      // 全項目を置き換え、項目ごとのマージはしない
+      *old = a;
     } else {
-      g_alarms.push_back(a); // Rust 版と同じく未知の id なら新規作成
+      // Rust版と同じく、未知のidなら新規に作成する
+      g_alarms.push_back(a);
     }
     rescheduleAll(now);
     persistState();
@@ -579,14 +608,15 @@ static void handleCommand(const String &payload) {
       return;
     }
 
-    // 鳴っているアラームのどれか 1 つでも NFC 未認証なら pause させない
+    // 鳴動中のアラームのうち1つでもNFCが未認証なら、pauseを受け付けない
     if (nfcGateBlocking()) {
       Serial.printf("[cmd] pause failed: NFC認証が必要なアラームです\n");
       return;
     }
 
     uint32_t ms = doc["duration_ms"] | 0;
-    g_muteUntilMs = millis() + ms; // 上書き。積み上げない
+    // 上書きする。残り時間への加算はしない
+    g_muteUntilMs = millis() + ms;
     g_muteActive = ms > 0;
     Serial.printf("[cmd] paused %u ms\n", ms);
 
@@ -622,7 +652,7 @@ static void handleCommand(const String &payload) {
       return;
     }
 
-    // pause と同じく、鳴っているアラームを全部見て判定する
+    // pauseと同じく、鳴動中のアラームをすべて確認して判定する
     if (nfcGateBlocking()) {
       Serial.printf("[cmd] stop failed: NFC認証が必要なアラームです\n");
       return;
@@ -652,12 +682,13 @@ static void ensureWifi() {
   if (millis() - last < 5000)
     return;
   last = millis();
-  WiFi.begin(); // 永続化済みの資格情報で再接続
+  // 保存済みの資格情報で再接続する
+  WiFi.begin();
 }
 
-// 接続失敗時のリトライ間隔。connect() は TLS ハンドシェイクで数秒ブロックし、
-// その間 loop が止まってボタン操作を受け付けられなくなる。失敗が続く間は
-// 間隔を倍々に伸ばして、詰まる時間の割合を下げる
+// 接続失敗時の再試行の間隔。connect()はTLSハンドシェイクで数秒ブロックし、
+// その間はloopが停止してボタン操作を受け付けられない。失敗が続く間は
+// 間隔を2倍ずつ延ばし、停止する時間の割合を下げる
 static const uint32_t MQTT_RETRY_MIN_MS = 3000;
 static const uint32_t MQTT_RETRY_MAX_MS = 60000;
 
@@ -673,7 +704,7 @@ static void ensureMqtt() {
   if (g_mqtt.connect(g_cfg.deviceId.c_str(), g_cfg.mqttUser.c_str(),
                      g_cfg.mqttPass.c_str())) {
     interval = MQTT_RETRY_MIN_MS;
-    // PubSubClient は QoS 0/1 のみ。Rust 版の QoS2 購読とはここが異なる
+    // PubSubClientはQoS 0と1のみに対応する。QoS 2で購読するRust版とはこの点が異なる
     g_mqtt.subscribe(T_COMMAND.c_str(), 1);
     Serial.println("[mqtt] connected");
   } else {
@@ -685,8 +716,8 @@ static void ensureMqtt() {
 
 // ---------- 鳴動 & 画面 ----------
 static void checkSchedule() {
-  // NTP 同期前に組んだ nextWakeup は 1970 年基準ででたらめなので、
-  // 同期後の組み直しが済むまでは絶対に発火させない
+  // NTP同期前に計算したnextWakeupは1970年を基準とした誤った値のため、
+  // 同期後の再計算が完了するまでは発火しない
   if (!g_scheduleReady)
     return;
   time_t now = time(nullptr);
@@ -700,7 +731,7 @@ static void checkSchedule() {
       a.ringingSince = a.nextWakeup;
       Serial.printf("[ring] %s %02u:%02u\n", a.id.c_str(), a.hour, a.minute);
     }
-    // 発火後は +2 秒を起点に次回を計算する (同日再発火の防止)
+    // 発火後は2秒後を起点に次回を計算し、同じ日の再発火を防ぐ
     a.nextWakeup = computeNextWakeup(a, a.nextWakeup + 2);
     changed = true;
   }
@@ -745,12 +776,12 @@ static void ringTick() {
   }
 }
 
-// ---------- 電源ボタン (M5PM1) ----------
+// ---------- 電源ボタンとM5PM1 ----------
 static bool pm1Available() {
   return M5.Power.getType() == m5::Power_Class::pmic_t::pmic_m5pm1;
 }
 
-// PM1 は監視タスクと loop の両方から触るので I2C を排他する
+// PM1は監視タスクとloopの両方からアクセスするため、I2Cを排他制御する
 static bool pm1Lock() {
   return g_pm1Mutex && xSemaphoreTake(g_pm1Mutex, pdMS_TO_TICKS(1000)) == pdTRUE;
 }
@@ -759,8 +790,8 @@ static void pm1Unlock() {
     xSemaphoreGive(g_pm1Mutex);
 }
 
-// PM1 のボタン設定を書き換えて、ボタン単独では電源が切れないようにする。
-// この設定は揮発性で、PM1 のリセット/シャットダウンで既定値に戻るため毎回 setup() で呼ぶ。
+// PM1のボタン設定を書き換え、ボタンを押すだけでは電源が切れないようにする。
+// この設定は揮発性で、PM1のリセットやシャットダウンで既定値に戻るため、毎回setup()で呼び出す。
 static bool lockPowerButton() {
   if (!pm1Available()) {
     Serial.println("[power] M5PM1 が見つからない。電源ボタンをロックできません");
@@ -771,13 +802,18 @@ static bool lockPowerButton() {
   auto &pm1 = M5.Power.M5pm1;
 
   uint8_t cfg1 = pm1.readRegister8(PM1_REG_BTN_CFG_1);
-  cfg1 |= PM1_SINGLE_RST_DIS;    // シングルクリックリセット無効
-  cfg1 &= ~PM1_BTN_CFG1_DL_LOCK; // 長押し→ダウンロードモードは残す (唯一の復旧経路)
+  // シングルクリックによるリセットを無効化する
+  cfg1 |= PM1_SINGLE_RST_DIS;
+  // 長押しによるダウンロードモードへの移行は許可する。唯一の復旧手段のため
+  cfg1 &= ~PM1_BTN_CFG1_DL_LOCK;
   bool ok = pm1.writeRegister8(PM1_REG_BTN_CFG_1, cfg1);
-  ok &= pm1.bitOn(PM1_REG_BTN_CFG_2, PM1_DOUBLE_OFF_DIS); // ダブルクリック電源OFF無効
+  // ダブルクリックによる電源OFFを無効化する
+  ok &= pm1.bitOn(PM1_REG_BTN_CFG_2, PM1_DOUBLE_OFF_DIS);
 
-  pm1.writeRegister8(PM1_REG_WDT_CNT, 0);       // 前回の鳴動中ロックを引きずらない
-  pm1.writeRegister8(PM1_REG_IRQ_STATUS3, 0x00); // 起動前に溜まったフラグは捨てる
+  // 前回の鳴動中ロックで設定したウォッチドッグを解除する
+  pm1.writeRegister8(PM1_REG_WDT_CNT, 0);
+  // 起動前に記録されたフラグを破棄する
+  pm1.writeRegister8(PM1_REG_IRQ_STATUS3, 0x00);
   Serial.printf("[power] 電源ボタンロック: %s (cfg1=0x%02X cfg2=0x%02X)\n",
                 ok ? "OK" : "FAILED", pm1.readRegister8(PM1_REG_BTN_CFG_1),
                 pm1.readRegister8(PM1_REG_BTN_CFG_2));
@@ -785,8 +821,8 @@ static bool lockPowerButton() {
   return ok;
 }
 
-// 鳴動中の強化ロック。DL_LOCK を立ててダウンロードモードも塞ぐ。
-// 単体で使ってはいけない。必ずウォッチドッグとセットで on/off する。
+// 鳴動中の強化ロック。DL_LOCKを設定し、ダウンロードモードへの移行も禁止する。
+// 単独で使用してはいけない。必ずウォッチドッグと同時に有効化と無効化を行う。
 static bool g_hardLocked = false;
 
 static void setPowerButtonHardLock(bool lock) {
@@ -799,10 +835,11 @@ static void setPowerButtonHardLock(bool lock) {
   if (lock) {
     cfg1 |= PM1_BTN_CFG1_DL_LOCK;
     pm1.writeRegister8(PM1_REG_BTN_CFG_1, cfg1);
-    // DL_LOCK より後に仕掛ける。餌やりが止まれば PM1 がリセットしてくれる
+    // DL_LOCKの設定後に有効化する。カウンタのリセットが途絶えるとPM1がリセットを実行する
     pm1.writeRegister8(PM1_REG_WDT_CNT, RING_LOCK_WDT_SEC);
   } else {
-    pm1.writeRegister8(PM1_REG_WDT_CNT, 0); // 先に犬を黙らせてから
+    // DL_LOCKを解除する前にウォッチドッグを無効化する
+    pm1.writeRegister8(PM1_REG_WDT_CNT, 0);
     cfg1 &= ~PM1_BTN_CFG1_DL_LOCK;
     pm1.writeRegister8(PM1_REG_BTN_CFG_1, cfg1);
   }
@@ -812,8 +849,8 @@ static void setPowerButtonHardLock(bool lock) {
                 lock ? "ON (DLモード封鎖 + WDT)" : "OFF");
 }
 
-// ウォッチドッグの餌やり。ロック中だけ、1 秒に 1 回で足りる。
-// これを止めると RING_LOCK_WDT_SEC 後に PM1 がリセットをかける
+// ウォッチドッグのカウンタをリセットする。ロック中だけ実行し、1秒に1回で足りる。
+// 実行が途絶えると、RING_LOCK_WDT_SEC秒後にPM1がリセットを実行する
 static void feedPowerWatchdog() {
   if (!g_hardLocked || !pm1Available())
     return;
@@ -829,17 +866,17 @@ static void feedPowerWatchdog() {
 
 // 電源ボタンのダブルクリックを監視する常駐タスク。
 //
-// SINGLE_RST_DIS / DOUBLE_OFF_DIS を立てると、PM1 はクリック判定そのものを
-// やめてしまい、割り込みフラグ (IRQ_STATUS3) にも CLICK / DOUBLE は立たなくなる
-// (実機では押しても WAKE の 0x02 しか出ない)。そのため PM1 のダブルクリック判定は
-// 使えず、BTN_STATUS の押下状態を直接ポーリングして間隔から自前で判定する。
+// SINGLE_RST_DISとDOUBLE_OFF_DISを設定すると、PM1はクリックの判定自体を
+// 行わなくなり、割り込みフラグのIRQ_STATUS3にもCLICKとDOUBLEが記録されなくなる。
+// 実機では押下してもWAKEの0x02しか記録されない。そのためPM1のダブルクリック判定は
+// 使用できず、BTN_STATUSの押下状態を直接ポーリングし、押下の間隔から判定する。
 //
-// これを loop でやると、MQTT の TLS 接続などで loop が数秒ブロックしたときに
-// 押下を丸ごと取りこぼす。20ms 周期の専用タスクに切り出して、loop の詰まりから
-// 独立させている。
+// この処理をloopで行うと、MQTTのTLS接続などでloopが数秒ブロックしたときに
+// 押下を検出できない。20ms周期の専用タスクに分離し、loopの停止の影響を
+// 受けないようにしている。
 //
-// なお M5.update() が IRQ_STATUS3 を読んで消してしまわないよう、setup() で
-// cfg.pmic_button = false にしてある (M5.BtnPWR は使えなくなる)。
+// なお、M5.update()がIRQ_STATUS3を読み出してクリアしないよう、setup()で
+// cfg.pmic_button = falseにしている。そのためM5.BtnPWRは使用できない。
 static void powerButtonTask(void *) {
   bool lastPressed = false;
   uint32_t lastClickMs = 0;
@@ -850,19 +887,20 @@ static void powerButtonTask(void *) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
 
-    // BtnA の押下エッジ。確認ダイアログの承認に使う
+    // BtnAの押下エッジ。確認ダイアログの承認に使用する
     bool btnA = digitalRead(BTN_A_GPIO) == LOW;
     if (btnA && !lastBtnA)
       g_btnAEdge = true;
     lastBtnA = btnA;
 
-    // BtnB の長押し = 設定モード要求。短押しには何も割り当てていない
+    // BtnBの長押しは設定モードの要求。短押しには何も割り当てていない
     if (digitalRead(BTN_B_GPIO) == LOW) {
       uint32_t now = millis();
       if (btnBSince == 0) {
         btnBSince = now;
       } else if (!btnBHoldFired && now - btnBSince >= SETUP_HOLD_MS) {
-        btnBHoldFired = true; // 押しっぱなしでも 1 回だけ
+        // 押し続けても1回だけ要求する
+        btnBHoldFired = true;
         g_setupRequested = true;
         Serial.println("[setup] BtnB 長押しを検出");
       }
@@ -873,9 +911,9 @@ static void powerButtonTask(void *) {
 
     if (!pm1Available() || !pm1Lock())
       continue;
-    // BTN_FLAG (前回読んでから押された記録) は BTN_STATE より先に立つらしく、
-    // 併用すると 1 回の押下が「FLAG のエッジ」と「STATE の立ち上がり」で
-    // 二重に数えられる (実機で 192ms 差の 2 クリックになった)。STATE だけを見る。
+    // 前回の読み出し以降の押下を記録するBTN_FLAGは、BTN_STATEより先に設定されるとみられる。
+    // 両方を使用すると、1回の押下がFLAGのエッジとSTATEの立ち上がりで二重に計数される。
+    // 実機では192ms差の2回のクリックとして計数された。そのためSTATEだけを判定に使用する。
     uint8_t st = M5.Power.M5pm1.readRegister8(PM1_REG_BTN_STATUS);
     pm1Unlock();
 
@@ -888,10 +926,12 @@ static void powerButtonTask(void *) {
     uint32_t now = millis();
     uint32_t gap = now - lastClickMs;
     if (lastClickMs != 0 && gap < PM1_DEBOUNCE_MS)
-      continue; // チャタリング。クリックとして数えない
+      // チャタリング。クリックとして計数しない
+      continue;
 
     if (lastClickMs != 0 && gap <= PM1_DOUBLE_WINDOW_MS) {
-      lastClickMs = 0; // 成立したら起点を捨てて 3 回目を 2 回目扱いしない
+      // ダブルクリックが成立したら起点を破棄し、3回目の押下を2回目として扱わない
+      lastClickMs = 0;
       g_powerOffRequested = true;
       Serial.printf("[power] 電源ボタン ダブルクリック (gap=%lums)\n",
                     (unsigned long)gap);
@@ -901,10 +941,11 @@ static void powerButtonTask(void *) {
   }
 }
 
-// 確認済みの電源OFF。ここからは戻らない
+// 確認済みの電源OFF。この関数からは戻らない
 static void powerOffConfirmed() {
   Serial.println("[power] 確認済み。電源を切ります");
-  persistState(); // 鳴動中のアラームも含めて保存してから落とす
+  // 鳴動中のアラームも含めて保存してから電源を切る
+  persistState();
   M5.Speaker.stop();
   M5.Display.fillScreen(TFT_BLACK);
   if (pm1Lock()) {
@@ -912,23 +953,24 @@ static void powerOffConfirmed() {
     pm1Unlock();
   }
   delay(3000);
-  ESP.restart(); // powerOff が効かなかった場合の保険
+  // powerOffが機能しなかった場合の予防措置
+  ESP.restart();
 }
 
-// ---------- LVGL (画面の中身は src/ui/ui.c。sim/ のシミュレーターと共通) ----------
+// ---------- LVGL。画面の描画処理はsrc/ui/ui.cにあり、sim/のシミュレーターと共通 ----------
 static const uint32_t LV_BUF_LINES = 30;
 static uint16_t g_lvBuf[UI_WIDTH * LV_BUF_LINES];
 
 static uint32_t lvTickMs() { return millis(); }
 
 static void lvFlush(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
-  // LVGL の RGB565 はリトルエンディアンそのままなので rgb565_t として渡す
+  // LVGLのRGB565はリトルエンディアンのため、rgb565_tとして渡す
   M5.Display.pushImage(a->x1, a->y1, lv_area_get_width(a),
                        lv_area_get_height(a), (const lgfx::rgb565_t *)px);
   lv_display_flush_ready(disp);
 }
 
-// M5.begin と setRotation のあとに 1 回だけ呼ぶ
+// M5.beginとsetRotationのあとに1回だけ呼び出す
 static void uiBegin() {
   lv_init();
   lv_tick_set_cb(lvTickMs);
@@ -940,12 +982,12 @@ static void uiBegin() {
   ui_init();
 }
 
-// LVGL に描画させる。loop と設定ポータルの両方から毎周回呼ぶ
+// LVGLの描画処理を実行する。loopと設定ポータルの両方から毎周回呼び出す
 static void uiPump() { lv_timer_handler(); }
 
-// 確認ダイアログ (電源OFF / 設定モード)。BtnA=承認 / BtnB=キャンセル / 放置でキャンセル。
-// 設定ポータル中でも出せる。loop が TLS 接続などで止まっても表示が遅れないよう、
-// その場で描画まで済ませる。full は互換のため残しているだけで使わない。
+// 電源OFFまたは設定モードの確認ダイアログ。BtnAで承認、BtnBまたは操作なしでキャンセルする。
+// 設定ポータル中でも表示できる。loopがTLS接続などで停止しても表示が遅れないよう、
+// この関数の中で描画まで完了させる。引数fullは互換性のために残しており、使用しない。
 static void drawConfirmPrompt(bool full) {
   (void)full;
   int32_t remain = (int32_t)(g_confirmUntil - millis());
@@ -957,26 +999,27 @@ static void drawConfirmPrompt(bool full) {
   lv_refr_now(nullptr);
 }
 
-static void runConfigPortal(); // 承認されたらここに入る (戻らない)
+// 承認後に呼び出す。この関数からは戻らない
+static void runConfigPortal();
 
-// 確認ダイアログの状態を進める。表示中は true を返す。
-// true から false に変わった直後は、呼び出し側が自分の画面を描き直すこと。
-// 通常運転 (loop) と設定ポータルの両方から呼ぶ。allowSetup=false なら
-// 設定モードのダイアログは開かない (設定ポータル中に重ねて開かないため)。
+// 確認ダイアログの状態を更新する。表示中はtrueを返す。
+// trueからfalseに変わった直後は、呼び出し側が自身の画面を描画し直すこと。
+// 通常運転中のloopと設定ポータルの両方から呼び出す。allowSetupがfalseなら
+// 設定モードのダイアログは表示しない。設定ポータル中に重ねて表示しないため。
 static bool confirmTick(bool allowSetup) {
   static int32_t lastShownSec = -1;
 
   if (g_confirm == CONFIRM_NONE) {
     confirm_t open = CONFIRM_NONE;
     if (g_powerOffRequested) {
-      // 鳴動中は電源ボタンからは何もさせない
+      // 鳴動中は電源ボタンの操作を受け付けない
       if (anyRinging()) {
         Serial.println("[power] 鳴動中は電源を切れません");
       } else {
         open = CONFIRM_POWEROFF;
       }
     } else if (allowSetup && g_setupRequested) {
-      // 鳴動中に設定モードへ入ると止められなくなるので受け付けない
+      // 鳴動中に設定モードへ移行すると停止できなくなるため、受け付けない
       if (anyRinging()) {
         Serial.println("[setup] 鳴動中は設定モードに入れません");
       } else {
@@ -990,7 +1033,8 @@ static bool confirmTick(bool allowSetup) {
 
     g_confirm = open;
     g_confirmUntil = millis() + CONFIRM_TIMEOUT_MS;
-    g_btnAEdge = false; // 開く前の押下を承認と誤解しない
+    // 表示前の押下を承認として扱わない
+    g_btnAEdge = false;
     lastShownSec = -1;
     drawConfirmPrompt(true);
     Serial.printf("[ui] 確認ダイアログ: %s\n",
@@ -998,10 +1042,11 @@ static bool confirmTick(bool allowSetup) {
     return true;
   }
 
-  g_powerOffRequested = false; // 表示中に来た要求は捨てる
+  // 表示中に受け付けた要求は破棄する
+  g_powerOffRequested = false;
   g_setupRequested = false;
 
-  // 表示中にアラームが鳴り出したら電源OFFの確認は取り下げる
+  // 表示中にアラームの鳴動が始まったら、電源OFFの確認を取り消す
   if (g_confirm == CONFIRM_POWEROFF && anyRinging()) {
     g_confirm = CONFIRM_NONE;
     Serial.println("[power] 鳴動が始まったので電源OFFの確認を取り消しました");
@@ -1015,9 +1060,11 @@ static bool confirmTick(bool allowSetup) {
     Serial.printf("[ui] 承認: %s\n",
                   kind == CONFIRM_POWEROFF ? "POWER OFF" : "SETUP MODE");
     if (kind == CONFIRM_POWEROFF)
-      powerOffConfirmed(); // 戻らない
+      // この関数からは戻らない
+      powerOffConfirmed();
     else
-      runConfigPortal(); // 戻らない
+      // この関数からは戻らない
+      runConfigPortal();
   }
   if (M5.BtnB.wasPressed() || (int32_t)(millis() - g_confirmUntil) >= 0) {
     g_confirm = CONFIRM_NONE;
@@ -1027,7 +1074,8 @@ static bool confirmTick(bool allowSetup) {
   int32_t sec = ((int32_t)(g_confirmUntil - millis()) + 999) / 1000;
   if (sec != lastShownSec) {
     lastShownSec = sec;
-    drawConfirmPrompt(false); // カウントダウンの行だけ更新
+    // カウントダウンの表示を更新する
+    drawConfirmPrompt(false);
   }
   return true;
 }
@@ -1035,7 +1083,7 @@ static bool confirmTick(bool allowSetup) {
 static void drawUi() {
   static uint32_t last = 0;
   static bool lastPrompt = false;
-  // ダイアログの開閉だけは 500ms の間引きを飛ばして即座に描く
+  // ダイアログの表示と非表示の切り替えだけは、500msの間引きをせずに即座に描画する
   bool prompt = g_confirm != CONFIRM_NONE;
   if (millis() - last < 500 && prompt == lastPrompt)
     return;
@@ -1043,9 +1091,10 @@ static void drawUi() {
   lastPrompt = prompt;
 
   if (prompt)
-    return; // ダイアログは confirmTick() が描く
+    // ダイアログはconfirmTick()で描画する
+    return;
 
-  // 表示に要る値だけ集めて ui.c に渡す。見た目の調整は ui.c 側でやる
+  // 表示に必要な値だけを集めてui.cに渡す。見た目の調整はui.c側で行う
   ui_status_t s = {};
   if (timeIsSynced()) {
     time_t now = time(nullptr);
@@ -1082,7 +1131,7 @@ static void drawUi() {
   ui_show_status(&s);
 }
 
-// ---------- 設定 (NVS / SoftAP 設定ポータル) ----------
+// ---------- 設定。NVSとSoftAPの設定ポータル ----------
 static bool loadConfig() {
   Preferences p;
   p.begin("config", false);
@@ -1092,7 +1141,8 @@ static bool loadConfig() {
   g_cfg.mqttPass = p.getString("mqtt_pass", "");
   g_cfg.deviceId = p.getString("device_id", "sticks3");
   p.end();
-  return g_cfg.mqttHost.length() > 0; // ホスト未設定なら初期設定が必要
+  // ホストが未設定なら初期設定が必要
+  return g_cfg.mqttHost.length() > 0;
 }
 
 static void saveConfig() {
@@ -1106,7 +1156,7 @@ static void saveConfig() {
   p.end();
 }
 
-// M5.begin 直後に呼ぶ。Aボタンが約2秒押され続けていたら true
+// M5.beginの直後に呼び出す。Aボタンが約2秒押され続けていたらtrueを返す
 static bool setupButtonHeld() {
   uint32_t held = 0;
   M5.update();
@@ -1125,11 +1175,13 @@ static void drawSetupScreen() {
   lv_refr_now(nullptr);
 }
 
-// 設定ポータルを開き、保存後に再起動する (この関数からは戻らない)。
-// setup() からだけでなく、通常運転中に BtnB 長押しから呼ばれることもある。
+// 設定ポータルを開き、保存後に再起動する。この関数からは戻らない。
+// setup()のほか、通常運転中のBtnBの長押しからも呼び出される。
 static void runConfigPortal() {
-  M5.Speaker.stop();     // 鳴動中に呼ばれた場合に備える
-  g_mqtt.disconnect();   // AP モードに移る前に切っておく
+  // 鳴動中に呼び出された場合に備える
+  M5.Speaker.stop();
+  // APモードに移行する前に切断する
+  g_mqtt.disconnect();
   drawSetupScreen();
 
   WiFiManager wm;
@@ -1140,7 +1192,7 @@ static void runConfigPortal() {
   WiFiManagerParameter pPort("mqtt_port", "MQTT Port (TLS)", portBuf, 5);
   WiFiManagerParameter pUser("mqtt_user", "MQTT User", g_cfg.mqttUser.c_str(),
                              64);
-  // パスワードは設定ページに現在値を出さない。空欄なら現在値を維持する
+  // パスワードは設定ページに現在の値を表示しない。空欄なら現在の値を維持する
   WiFiManagerParameter pPass("mqtt_pass",
                              "MQTT Password (blank = keep current)", "", 64);
   WiFiManagerParameter pDev("device_id", "Device ID", g_cfg.deviceId.c_str(),
@@ -1165,19 +1217,21 @@ static void runConfigPortal() {
     saveConfig();
   });
 
-  // WiFi 接続に成功するまでポータルを開き続ける (タイムアウトなし)。
-  // ブロッキングで回すと loop() が動かず、電源ボタンをロックしてあるせいで
-  // 設定モード中に電源を切る手段が無くなる。非ブロッキングで自前で回し、
-  // ここでも電源OFF確認ダイアログを受け付ける。
+  // Wi-Fiへの接続に成功するまでポータルを開き続ける。タイムアウトはない。
+  // ブロッキングで実行するとloop()が実行されず、電源ボタンをロックしているため
+  // 設定モード中に電源を切る手段がなくなる。非ブロッキングで独自にループを実行し、
+  // ここでも電源OFFの確認ダイアログを受け付ける。
   wm.setConfigPortalBlocking(false);
   wm.startConfigPortal(SETUP_AP_SSID, SETUP_AP_PASS);
 
   bool prompting = false;
   while (!wm.process()) {
     M5.update();
-    bool now = confirmTick(false); // 設定中に設定モードを重ねて開かない
+    // 設定中に設定モードのダイアログを重ねて表示しない
+    bool now = confirmTick(false);
     if (prompting && !now)
-      drawSetupScreen(); // ダイアログを閉じたら設定画面に戻す
+      // ダイアログを閉じたら設定画面に戻す
+      drawSetupScreen();
     prompting = now;
     uiPump();
     delay(10);
@@ -1188,26 +1242,27 @@ static void runConfigPortal() {
 // ---------- setup / loop ----------
 void setup() {
   auto cfg = M5.config();
-  // 電源ボタンの割り込みフラグ (PM1 の IRQ_STATUS3) は自前で読んで消すので、
-  // M5Unified 側に先に読み取られないよう M5.BtnPWR は無効にする
+  // 電源ボタンの割り込みフラグであるPM1のIRQ_STATUS3は、ファームウェアで読み出してクリアする。
+  // M5Unifiedに先に読み出されないよう、M5.BtnPWRを無効にする
   cfg.pmic_button = false;
   M5.begin(cfg);
   M5.Display.setRotation(1);
-  uiBegin(); // 設定ポータルより先に画面を使えるようにしておく
+  // 設定ポータルより先に画面を使用できるようにする
+  uiBegin();
   M5.Speaker.begin();
   M5.Speaker.setVolume(SPK_VOLUME);
   Serial.begin(115200);
 
-  // 電源ボタン単独では電源が切れない状態にする (揮発性なので起動ごとに設定)
+  // 電源ボタンを押すだけでは電源が切れない状態にする。設定は揮発性のため起動ごとに行う
   g_pm1Mutex = xSemaphoreCreateMutex();
   lockPowerButton();
-  // ボタン監視は loop から切り離す。MQTT の TLS 接続などで loop が数秒
-  // ブロックすると、ポーリングではダブルクリックを取りこぼすため
+  // ボタンの監視はloopから分離する。MQTTのTLS接続などでloopが数秒
+  // ブロックすると、ポーリングではダブルクリックを検出できないため
   xTaskCreatePinnedToCore(powerButtonTask, "pwrbtn", 3072, nullptr, 2, nullptr,
                           0);
 
-  // 未設定 (MQTT ホストが空) か、Aボタン長押しで起動された場合は
-  // SoftAP の設定ポータルを開く (保存後に再起動するため戻らない)
+  // MQTTのホストが未設定か、Aボタンを長押しして起動された場合は
+  // SoftAPの設定ポータルを開く。保存後に再起動するため、この呼び出しからは戻らない
   bool configured = loadConfig();
   if (!configured || setupButtonHeld()) {
     runConfigPortal();
@@ -1223,7 +1278,8 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(); // WiFiManager が永続化した SSID/パスワードで接続
+  // WiFiManagerが保存したSSIDとパスワードで接続する
+  WiFi.begin();
 
   configTzTime(TZ_INFO, NTP1, NTP2);
 
@@ -1234,23 +1290,26 @@ void setup() {
   g_net.setInsecure();
 #endif
 
-  // 既定のままだと接続失敗時に数十秒ブロックし、その間 loop が止まる
-  g_net.setHandshakeTimeout(5); // TLS ハンドシェイク (秒)
-  g_mqtt.setSocketTimeout(5);   // MQTT の応答待ち (秒)
+  // 既定値のままでは接続失敗時に数十秒ブロックし、その間loopが停止する
+  // TLSハンドシェイクのタイムアウト。単位は秒
+  g_net.setHandshakeTimeout(5);
+  // MQTTの応答待ちのタイムアウト。単位は秒
+  g_mqtt.setSocketTimeout(5);
 
   g_mqtt.setServer(g_cfg.mqttHost.c_str(), g_cfg.mqttPort);
   g_mqtt.setCallback(mqttCallback);
-  g_mqtt.setBufferSize(4096); // list の応答が 256 バイトを超えるため必須
+  // listの応答が256バイトを超えるため必須
+  g_mqtt.setBufferSize(4096);
   g_mqtt.setKeepAlive(15);
 
-  // ここではスケジュールを組まない。起動直後の時刻は 1970 年で意味がないため、
-  // 時計が確定してから loop() で一度だけ組む
+  // ここではスケジュールを計算しない。起動直後の時刻は1970年で意味がないため、
+  // 時刻が確定してからloop()で一度だけ計算する
 }
 
 void loop() {
   M5.update();
 
-  // loop が長く止まるとボタン操作もダイアログの更新も遅れる。原因追跡用
+  // loopが長時間停止すると、ボタン操作もダイアログの更新も遅れる。原因の調査用
   static uint32_t lastLoopMs = 0;
   uint32_t nowMs = millis();
   if (lastLoopMs && nowMs - lastLoopMs > 500)
@@ -1258,18 +1317,18 @@ void loop() {
                   (unsigned long)(nowMs - lastLoopMs));
   lastLoopMs = nowMs;
 
-  // 時計が確定したタイミングで一度だけスケジュールを組み、
-  // 再起動前の鳴動状態もここで判定する (どちらも正しい現在時刻が要る)
+  // 時刻が確定した時点で一度だけスケジュールを計算し、
+  // 再起動前の鳴動状態もここで判定する。どちらも正しい現在時刻が必要
   if (!g_scheduleReady && timeIsSynced()) {
     rescheduleAll(time(nullptr));
     restoreRinging();
     g_scheduleReady = true;
   }
 
-  // 電源ボタンのダブルクリック (監視タスクが検出) と BtnB 長押しは、どちらも
-  // 確認ダイアログを経由する
-  // 本体ボタンからは鳴動を止められない。stop / pause は MQTT だけで受け付ける。
-  // BtnA は確認ダイアログの承認、BtnB は長押しで設定モードにだけ使う
+  // 監視タスクで検出した電源ボタンのダブルクリックと、BtnBの長押しは、どちらも
+  // 確認ダイアログを経由する。
+  // 本体のボタンでは鳴動を停止できない。stopとpauseはMQTTでのみ受け付ける。
+  // BtnAは確認ダイアログの承認に、BtnBは長押しによる設定モードの要求にだけ使用する
   confirmTick(true);
 
   ensureWifi();
@@ -1285,7 +1344,7 @@ void loop() {
   checkSchedule();
   ringTick();
 
-  // 鳴動中は電源ボタンを完全に殺す。長引いた場合は保険として解除する
+  // 鳴動中は電源ボタンを完全に無効化する。鳴動が長引いた場合は予防措置として解除する
   static uint32_t hardLockSince = 0;
   if (!anyRinging()) {
     hardLockSince = 0;

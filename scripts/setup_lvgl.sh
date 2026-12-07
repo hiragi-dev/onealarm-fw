@@ -1,6 +1,6 @@
 #!/bin/sh
-# 実機ビルド用に LVGL を入れ、このリポジトリの lv_conf.h を Arduino から見えるようにする。
-# Arduino の LVGL は libraries/lv_conf.h を読むので、そこにシンボリックリンクを張る。
+# 実機ビルド用にLVGLをインストールし、このリポジトリのlv_conf.hをArduinoから参照できるようにする。
+# ArduinoのLVGLはlibraries/lv_conf.hを読み込むため、そこにシンボリックリンクを作成する。
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LIBS="$HOME/Documents/Arduino/libraries"

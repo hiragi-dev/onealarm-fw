@@ -1,9 +1,9 @@
 /*
- * OneAlarm の画面 (LVGL)
+ * OneAlarmの画面をLVGLで描画する
  *
- * 実機 (main.ino) とシミュレーター (sim/) の両方からこのファイルを使う。
- * ここには描画だけを書き、Wi-Fi・MQTT・時刻などの実処理は持ち込まない。
- * 表示に必要な値は呼び出し側が ui_status_t に詰めて渡す。
+ * 実機のmain.inoとシミュレーターのsim/の両方からこのファイルを使用する。
+ * ここには描画の処理だけを記述し、Wi-Fi・MQTT・時刻などの処理は含めない。
+ * 表示に必要な値は、呼び出し側がui_status_tに格納して渡す。
  */
 #pragma once
 
@@ -24,11 +24,14 @@ typedef struct {
   bool mqtt_ok;
 
   unsigned alarm_count;
-  const char *next_alarm; /* 例 "Mon 07:30"。予定がなければ NULL */
+  /* 例は"Mon 07:30"。予定がなければNULL */
+  const char *next_alarm;
 
   bool ringing;
-  bool muted;        /* 鳴動中に一時停止している */
-  bool nfc_required; /* 止めるには NFC が要る */
+  /* 鳴動中に一時停止している */
+  bool muted;
+  /* 停止にNFCが必要 */
+  bool nfc_required;
 } ui_status_t;
 
 typedef enum {
@@ -36,13 +39,13 @@ typedef enum {
   UI_CONFIRM_SETUP,
 } ui_confirm_kind_t;
 
-/* lv_init() とディスプレイ作成のあとに 1 回だけ呼ぶ */
+/* lv_init()とディスプレイの作成のあとに1回だけ呼び出す */
 void ui_init(void);
 
 /* 通常画面に切り替えて内容を更新する */
 void ui_show_status(const ui_status_t *s);
 
-/* 確認ダイアログ (電源OFF / 設定モード)。remain_sec は自動キャンセルまでの秒数 */
+/* 電源OFFまたは設定モードの確認ダイアログ。remain_secは自動キャンセルまでの秒数 */
 void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec);
 
 /* 設定ポータルの案内画面 */

@@ -1,11 +1,11 @@
 /*
- * OneAlarm UI シミュレーター
+ * OneAlarmのUIシミュレーター
  *
- *   ./onealarm_sim            実機の 1 ピクセル = 画面の 1 ピクセルで開く
- *   ./onealarm_sim --zoom 2   整数倍に拡大して開く
- *   ./onealarm_sim --shots D  全パターンを D の中に BMP で書き出して終了
+ * ./onealarm_sim: 実機の1ピクセルを画面の物理1ピクセルで表示する
+ * ./onealarm_sim --zoom 2: 整数倍に拡大して表示する
+ * ./onealarm_sim --shots D: 全パターンをDにBMPで出力して終了する
  *
- * 画面のコードは main/src/ui/ui.c (実機と同じファイル)。
+ * 画面のコードは実機と同じmain/src/ui/ui.cを使用する。
  */
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -54,7 +54,7 @@ static void show(view_t v, const ui_status_t *st, int remain) {
   }
 }
 
-/* ---------- スクリーンショット書き出し ---------- */
+/* ---------- スクリーンショットの出力 ---------- */
 static uint16_t s_fb[UI_WIDTH * UI_HEIGHT];
 
 static void shot_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
@@ -126,20 +126,22 @@ static int run_shots(const char *dir) {
 }
 
 /* ---------- ウィンドウ表示 ----------
- * LVGL 付属の SDL ドライバは Retina でも 1 ピクセルを 2x2 に引き伸ばすので、
- * 自前で高解像度ウィンドウを作り、実機の 1 ピクセル = 画面の物理 1 ピクセルで描く。
- * --zoom N を付けると N 倍 (整数なのでボケない) */
+ * LVGL付属のSDLドライバはRetinaでも1ピクセルを2x2に拡大して表示するため、
+ * 高解像度ウィンドウを独自に作成し、実機の1ピクセルを画面の物理1ピクセルで描画する。
+ * --zoom Nを指定するとN倍で表示する。倍率が整数のため輪郭はぼやけない */
 static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex;
 static int g_zoom = 1;
-static int g_ratio = 1;          /* 物理ピクセル / 論理ポイント */
-static const int PAD_PT = 16;    /* macOS の角丸に画面が欠けないよう周りに余白 */
+/* 物理ピクセル数を論理ポイント数で割った値 */
+static int g_ratio = 1;
+/* macOSのウィンドウの角丸で画面が欠けないよう、周囲に設ける余白 */
+static const int PAD_PT = 16;
 
 static void present(void) {
   int pad = PAD_PT * g_ratio;
   SDL_Rect dst = {pad, pad, UI_WIDTH * g_zoom, UI_HEIGHT * g_zoom};
-  /* 余白は本体の枠のような暗い灰色。画面の黒との境目が分かるように */
+  /* 余白は本体の枠に近い暗い灰色にし、画面の黒との境界を判別できるようにする */
   SDL_SetRenderDrawColor(g_ren, 0x2A, 0x2A, 0x2E, 255);
   SDL_RenderClear(g_ren);
   SDL_RenderCopy(g_ren, g_tex, NULL, &dst);
@@ -154,9 +156,9 @@ static void win_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
   lv_display_flush_ready(d);
 }
 
-/* 今いるモニタの倍率 (Retina なら 2、普通の外部モニタなら 1) に合わせて、
- * 物理ピクセルで ちょうど UI_WIDTH*zoom x UI_HEIGHT*zoom になる大きさにする。
- * モニタ間でウィンドウを動かしたときにも呼ぶ */
+/* 表示中のモニタの倍率に合わせ、描画領域を物理ピクセルでUI_WIDTH*zoom x UI_HEIGHT*zoomにする。
+ * 倍率はRetinaでは2、一般的な外部モニタでは1になる。
+ * ウィンドウをモニタ間で移動したときにも呼び出す */
 static void fit_window(void) {
   int ww, wh, ow, oh;
   SDL_GetWindowSize(g_win, &ww, &wh);
@@ -227,7 +229,8 @@ static int run_window(void) {
       if (ev.type == SDL_WINDOWEVENT) {
         if (ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED ||
             ev.window.event == SDL_WINDOWEVENT_MOVED)
-          fit_window(); /* Retina と外部モニタの間を移動したとき */
+          /* Retinaと外部モニタの間を移動したときに大きさを合わせ直す */
+          fit_window();
         present();
       }
       if (ev.type != SDL_KEYDOWN || ev.key.repeat)
@@ -258,14 +261,15 @@ static int run_window(void) {
     int remain = 0;
     if (view == VIEW_CONFIRM_OFF || view == VIEW_CONFIRM_SETUP) {
       if ((int32_t)(now - confirm_until) >= 0) {
-        view = VIEW_STATUS; /* 実機と同じく放置でキャンセル */
+        /* 実機と同じく、操作がなければキャンセルする */
+        view = VIEW_STATUS;
         dirty = true;
       } else {
         remain = (int)((confirm_until - now + 999) / 1000);
       }
     }
 
-    /* 実機の drawUi と同じく 500ms ごと (操作したときは即座に) 描き直す */
+    /* 実機のdrawUiと同じく500msごとに描画し直す。操作したときは即座に描画する */
     if (dirty || now - last_draw >= 500) {
       last_draw = now;
       fill_clock(&st);

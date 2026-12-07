@@ -1,6 +1,6 @@
 /*
- * OneAlarm の画面 (LVGL)。説明は ui.h を参照。
- * 画面は 240x135 (StickS3 を横向きにした状態)。
+ * OneAlarmの画面をLVGLで描画する。説明はui.hを参照。
+ * 画面はStickS3を横向きにした状態の240x135。
  */
 #include "ui.h"
 
@@ -56,7 +56,7 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font,
   return l;
 }
 
-/* 文字列が変わったときだけ書き換える (無駄な再描画を避ける) */
+/* 文字列が変化したときだけ書き換え、不要な再描画を避ける */
 static void set_text_if_changed(lv_obj_t *label, const char *text) {
   const char *cur = lv_label_get_text(label);
   if (cur == NULL || strcmp(cur, text) != 0)
@@ -71,7 +71,7 @@ static void load_if_needed(lv_obj_t *scr) {
 static void build_status(void) {
   s_status_scr = make_screen(C_BG);
 
-  /* 上段: Wi-Fi / MQTT / アラーム件数 */
+  /* 上段: Wi-Fi、MQTT、アラーム件数 */
   s_wifi = make_label(s_status_scr, &lv_font_montserrat_14, C_OFF,
                       LV_SYMBOL_WIFI);
   lv_obj_set_pos(s_wifi, 8, 4);
@@ -81,8 +81,8 @@ static void build_status(void) {
   lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -8, 4);
 
   /* 中段: 時計 */
-  s_clock = make_label(s_status_scr, &lv_font_montserrat_40, C_TEXT, "--:--");
-  lv_obj_set_pos(s_clock, 8, 22);
+  s_clock = make_label(s_status_scr, &lv_font_montserrat_48, C_TEXT, "--:--");
+  lv_obj_set_pos(s_clock, 8, 16);
   s_secs = make_label(s_status_scr, &lv_font_montserrat_20, C_DIM, "");
   lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
 
@@ -93,7 +93,7 @@ static void build_status(void) {
   s_next = make_label(s_status_scr, &lv_font_montserrat_20, C_TEXT, "");
   lv_obj_set_pos(s_next, 48, 75);
 
-  /* 下段: 鳴動状態の帯 (鳴っていないときは操作のヒント) */
+  /* 下段: 鳴動状態の帯。鳴動していないときは操作のヒントを表示する */
   s_bottom = lv_obj_create(s_status_scr);
   lv_obj_remove_flag(s_bottom, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(s_bottom, UI_WIDTH, 28);
@@ -198,7 +198,7 @@ void ui_show_status(const ui_status_t *s) {
   }
   lv_obj_set_style_text_color(s_next_caption, alert ? C_TEXT : C_DIM, 0);
 
-  /* 下の帯。止まらない理由が画面に出ないと、ボタンが壊れたように見える */
+  /* 下段の帯。停止できない理由を表示しないと、ボタンの故障と区別できない */
   if (s->ringing) {
     const char *text;
     lv_color_t bg, fg = C_TEXT;
@@ -234,7 +234,7 @@ void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec) {
   char buf[32];
   bool off = (kind == UI_CONFIRM_POWEROFF);
 
-  /* 開いた瞬間の残り秒数をバーの最大値にする */
+  /* 表示を開始した時点の残り秒数をバーの最大値にする */
   if (lv_screen_active() != s_confirm_scr || s_confirm_kind != (int)kind) {
     s_confirm_kind = (int)kind;
     lv_bar_set_range(s_confirm_bar, 0, remain_sec > 0 ? remain_sec : 1);
