@@ -16,12 +16,22 @@ extern "C" {
 #define UI_WIDTH 240
 #define UI_HEIGHT 135
 
+/* Wi-FiとMQTTの接続状態 */
+typedef enum {
+  /* 接続していない。接続も試行していない */
+  UI_LINK_OFF = 0,
+  /* 接続を試行中で、状態が確定していない。点滅させる */
+  UI_LINK_CONNECTING,
+  UI_LINK_OK,
+} ui_link_t;
+
 typedef struct {
+  /* falseの間は時刻の同期を試行中とみなし、syncingを点滅させる */
   bool time_synced;
   int hour, min, sec;
 
-  bool wifi_ok;
-  bool mqtt_ok;
+  ui_link_t wifi;
+  ui_link_t mqtt;
 
   unsigned alarm_count;
   /* 例は"Mon 07:30"。予定がなければNULL */

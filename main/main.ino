@@ -603,8 +603,14 @@ static void drawUi() {
     s.min = t.tm_min;
     s.sec = t.tm_sec;
   }
-  s.wifi_ok = WiFi.status() == WL_CONNECTED;
-  s.mqtt_ok = g_mqtt.connected();
+  // ensureWifi()は切断中に5秒ごとに再接続するため、未接続は常に試行中として扱う。
+  // MQTTはWi-Fiの接続後にだけ試行するため、Wi-Fiが未接続の間はOFFにする
+  bool wifiUp = WiFi.status() == WL_CONNECTED;
+  s.wifi = wifiUp ? UI_LINK_OK : UI_LINK_CONNECTING;
+  if (g_mqtt.connected())
+    s.mqtt = UI_LINK_OK;
+  else
+    s.mqtt = wifiUp ? UI_LINK_CONNECTING : UI_LINK_OFF;
   s.alarm_count = (unsigned)g_core.alarms().size();
 
   // 直近の予定

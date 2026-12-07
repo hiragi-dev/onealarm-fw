@@ -63,6 +63,46 @@ static void set_text_if_changed(lv_obj_t *label, const char *text) {
     lv_label_set_text(label, text);
 }
 
+/* ---------- 点滅 ----------
+ * 接続や時刻同期を試行中の表示を点滅させ、処理が進行中であることを示す。
+ * 点滅はLVGLのアニメーションで行うため、loopが停止している間は点滅も止まる */
+#define BLINK_PERIOD_MS 500
+#define BLINK_MIN_OPA LV_OPA_20
+
+static void blink_exec(void *obj, int32_t v) {
+  lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
+}
+
+/* 点滅の開始と停止。状態が変わったときだけアニメーションを作り直す */
+static void set_blink(lv_obj_t *obj, bool on) {
+  bool running = lv_anim_get(obj, blink_exec) != NULL;
+  if (on == running)
+    return;
+  if (on) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, blink_exec);
+    lv_anim_set_values(&a, LV_OPA_COVER, BLINK_MIN_OPA);
+    lv_anim_set_duration(&a, BLINK_PERIOD_MS);
+    lv_anim_set_playback_duration(&a, BLINK_PERIOD_MS);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+  } else {
+    lv_anim_delete(obj, blink_exec);
+    lv_obj_set_style_opa(obj, LV_OPA_COVER, 0);
+  }
+}
+
+/* 接続状態に応じて色と点滅を設定する。試行中は黄色で点滅させ、未接続の灰色と区別する */
+static void show_link(lv_obj_t *obj, ui_link_t link) {
+  lv_color_t c = link == UI_LINK_OK           ? C_OK
+                 : link == UI_LINK_CONNECTING ? C_WARN
+                                              : C_OFF;
+  lv_obj_set_style_text_color(obj, c, 0);
+  set_blink(obj, link == UI_LINK_CONNECTING);
+}
+
 static void load_if_needed(lv_obj_t *scr) {
   if (lv_screen_active() != scr)
     lv_screen_load(scr);
@@ -168,8 +208,8 @@ void ui_show_status(const ui_status_t *s) {
 
   lv_obj_set_style_bg_color(s_status_scr, alert ? C_RING : C_BG, 0);
 
-  lv_obj_set_style_text_color(s_wifi, s->wifi_ok ? C_OK : C_OFF, 0);
-  lv_obj_set_style_text_color(s_mqtt, s->mqtt_ok ? C_OK : C_OFF, 0);
+  show_link(s_wifi, s->wifi);
+  show_link(s_mqtt, s->mqtt);
 
   snprintf(buf, sizeof(buf), LV_SYMBOL_BELL " %u", s->alarm_count);
   set_text_if_changed(s_count, buf);
@@ -188,6 +228,9 @@ void ui_show_status(const ui_status_t *s) {
   }
   lv_obj_set_style_text_color(s_secs, alert ? C_TEXT : C_DIM, 0);
   lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
+  /* 時刻の同期を試行中は、--:--とsyncingを点滅させる */
+  set_blink(s_clock, !s->time_synced);
+  set_blink(s_secs, !s->time_synced);
 
   if (s->next_alarm) {
     set_text_if_changed(s_next, s->next_alarm);

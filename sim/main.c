@@ -94,9 +94,11 @@ static int run_shots(const char *dir) {
   ui_init();
 
   ui_status_t ok = {.time_synced = true, .hour = 7, .min = 31, .sec = 5,
-                    .wifi_ok = true, .mqtt_ok = true, .alarm_count = 3,
+                    .wifi = UI_LINK_OK, .mqtt = UI_LINK_OK, .alarm_count = 3,
                     .next_alarm = "Mon 07:30"};
   ui_status_t offline = {0};
+  /* 起動直後。Wi-Fiと時刻を試行中で、点滅する */
+  ui_status_t connecting = {.wifi = UI_LINK_CONNECTING};
   ui_status_t ringing = ok;
   ringing.ringing = true;
   ui_status_t paused = ringing;
@@ -122,6 +124,16 @@ static int run_shots(const char *dir) {
   rc |= save_shot(dir, "07_confirm_setup");
   render(VIEW_SETUP, &ok, 0);
   rc |= save_shot(dir, "08_setup");
+  render(VIEW_STATUS, &connecting, 0);
+  rc |= save_shot(dir, "09_connecting");
+  /* 点滅で最も薄くなる500ms後の画面も残す */
+  uint32_t start = SDL_GetTicks();
+  while (SDL_GetTicks() - start < 500) {
+    lv_timer_handler();
+    SDL_Delay(5);
+  }
+  lv_refr_now(NULL);
+  rc |= save_shot(dir, "10_connecting_dim");
   return rc;
 }
 
@@ -198,9 +210,15 @@ static int open_window(void) {
 static void print_help(void) {
   puts("OneAlarm sim keys:\n"
        "  1 status   2 power-off dialog   3 setup dialog   4 setup screen\n"
-       "  w Wi-Fi    q MQTT   t time sync   a alarms\n"
+       "  w Wi-Fi    q MQTT   (off -> connecting -> ok)\n"
+       "  t time sync   a alarms\n"
        "  r ringing  p pause  n NFC required\n"
        "  Esc quit");
+}
+
+/* OFF、試行中、接続済みの順に切り替える */
+static ui_link_t next_link(ui_link_t l) {
+  return l == UI_LINK_OK ? UI_LINK_OFF : (ui_link_t)(l + 1);
 }
 
 static int run_window(void) {
@@ -214,7 +232,7 @@ static int run_window(void) {
   ui_init();
   print_help();
 
-  ui_status_t st = {.time_synced = true, .wifi_ok = true, .mqtt_ok = true,
+  ui_status_t st = {.time_synced = true, .wifi = UI_LINK_OK, .mqtt = UI_LINK_OK,
                     .alarm_count = 3, .next_alarm = "Mon 07:30"};
   view_t view = VIEW_STATUS;
   uint32_t confirm_until = 0;
@@ -243,8 +261,8 @@ static int run_window(void) {
       case SDLK_2: view = VIEW_CONFIRM_OFF; confirm_until = now + 10000; break;
       case SDLK_3: view = VIEW_CONFIRM_SETUP; confirm_until = now + 10000; break;
       case SDLK_4: view = VIEW_SETUP; break;
-      case SDLK_w: st.wifi_ok = !st.wifi_ok; break;
-      case SDLK_q: st.mqtt_ok = !st.mqtt_ok; break;
+      case SDLK_w: st.wifi = next_link(st.wifi); break;
+      case SDLK_q: st.mqtt = next_link(st.mqtt); break;
       case SDLK_t: st.time_synced = !st.time_synced; break;
       case SDLK_a:
         st.alarm_count = st.alarm_count ? 0 : 3;
