@@ -1,7 +1,7 @@
 name: test
 
 # Macがなくてもファームウェアを検証できるよう、GitHubのLinuxで実行する。
-# testing.mdの層1、層2のファームウェア側、実機用のコンパイルを担当する
+# testing.mdの層1、層2のファームウェア側、層3、実機用のコンパイルを担当する
 on:
   push:
     branches: [main]
@@ -9,7 +9,7 @@ on:
     branches: [main]
   # Actionsタブから手動で再実行するため
   workflow_dispatch:
-  # onealarm-appの共通テストケースが変わったことを検出するため、毎日03:00 JSTに実行する
+  # onealarm-appの共通テストケースとe2eテストが変わったことを検出するため、毎日03:00 JSTに実行する
   schedule:
     - cron: '0 18 * * *'
 
@@ -47,6 +47,36 @@ jobs:
       - run: cmake -S test -B test/build
       - run: cmake --build test/build -j --target contract_test
       - run: ./test/build/contract_test onealarm-app/contract/edge-contract.json
+
+  # host/の疑似ファームウェアに、onealarm-appのEdgeClientとmqtt-transportを
+  # mosquitto経由でつなぐ。testing.mdの層3。シナリオはonealarm-appのe2e/にある
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: hiragi-dev/onealarm-app
+          path: onealarm-app
+
+      - run: sudo apt-get update && sudo apt-get install -y mosquitto libmosquitto-dev
+
+      - uses: actions/setup-node@v7
+        with:
+          # onealarm-appのCIに合わせる
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: onealarm-app/package-lock.json
+      - run: npm ci
+        working-directory: onealarm-app
+
+      - run: cmake -S host -B host/build
+      - run: cmake --build host/build -j
+      - run: npm run test:e2e
+        working-directory: onealarm-app
+        env:
+          EDGE_HOST_BIN: ${{ github.workspace }}/host/build/edge_host
 
   # 実機用のコンパイルが通ることを確認する。書き込みは行わない
   firmware:
