@@ -1,5 +1,8 @@
 // alarm_core.cppのテスト。2026-12-07時点の動作を書き起こしたもの。
 // 「現状の動作」と書いたケースは、望ましい動作かどうかを決めていない。変更する場合はテストも合わせて直す
+#include <stdlib.h>
+#include <time.h>
+
 #include <string>
 #include <utility>
 #include <vector>

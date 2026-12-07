@@ -1,0 +1,64 @@
+name: test
+
+# Macがなくてもファームウェアを検証できるよう、GitHubのLinuxで実行する。
+# testing.mdの層1と、実機用のコンパイルを担当する
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Actionsタブから手動で再実行するため
+  workflow_dispatch:
+
+# 同じブランチへ続けてpushされたら、古い実行を打ち切る
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # main/src/core/のロジックをLinuxでビルドしてテストする
+  logic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # ArduinoJsonはCMakeがGitHubから取得する。版は実機ビルドと同じ7.4.3
+      - run: cmake -S test -B test/build
+      - run: cmake --build test/build -j
+      - run: ./test/build/alarm_core_test
+
+  # 実機用のコンパイルが通ることを確認する。書き込みは行わない
+  firmware:
+    runs-on: ubuntu-latest
+    env:
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.5.1
+
+      # ボード定義とツールチェーンは数百MBあるため、版が同じ間は再利用する
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-m5stack-esp32-3.3.8
+
+      # 版は2026-12-07時点の手元の環境に合わせる。上げる場合は手元も合わせて上げる
+      - run: arduino-cli core update-index
+      - run: arduino-cli core install m5stack:esp32@3.3.8
+      - run: >
+          arduino-cli lib install
+          M5Unified@0.2.25
+          M5GFX@0.2.32
+          PubSubClient@2.8
+          ArduinoJson@7.4.3
+          WiFiManager@2.0.17
+          lvgl@9.2.2
+
+      # LVGLはlibraries/lv_conf.hを読み込むため、このリポジトリのlv_conf.hを置く。
+      # Linuxのarduino-cliのライブラリの置き場所は~/Arduino/libraries
+      - run: cp lv_conf.h ~/Arduino/libraries/lv_conf.h
+
+      - run: arduino-cli compile --fqbn m5stack:esp32:m5stack_sticks3 main
