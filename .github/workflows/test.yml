@@ -49,7 +49,8 @@ jobs:
       - run: ./test/build/contract_test onealarm-app/contract/edge-contract.json
 
   # host/の疑似ファームウェアに、onealarm-appのEdgeClientとmqtt-transportを
-  # mosquitto経由でつなぐ。testing.mdの層3。シナリオはonealarm-appのe2e/にある
+  # mosquitto経由でつなぐ。testing.mdの層3。続けて、onealarm-appの本番ビルドの画面を
+  # Playwrightで操作して同じ疑似ファームウェアまで通す（層4）。シナリオはonealarm-appのe2e/にある
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -85,6 +86,23 @@ jobs:
         working-directory: onealarm-app
         env:
           EDGE_HOST_BIN: ${{ github.workspace }}/host/build/edge_host
+
+      # 層4。ブラウザはChromiumだけ入れる
+      - run: npx playwright install --with-deps chromium
+        working-directory: onealarm-app
+      - run: npm run test:ui
+        working-directory: onealarm-app
+        env:
+          EDGE_HOST_BIN: ${{ github.workspace }}/host/build/edge_host
+      # 画面のテストが落ちたとき、操作の記録（trace）を含む報告を持ち帰れるようにする
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-report
+          path: |
+            onealarm-app/playwright-report/
+            onealarm-app/test-results/
+          retention-days: 7
       # 失敗したとき、カーネルが記録したAppArmorの拒否を表示する
       - if: failure()
         run: sudo dmesg | grep -iE 'apparmor|mosquitto' | tail -20 || true
