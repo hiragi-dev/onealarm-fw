@@ -29,9 +29,32 @@ static lv_obj_t *s_bottom, *s_bottom_label;
 
 /* ---------- 確認ダイアログ ---------- */
 static lv_obj_t *s_confirm_scr;
-static lv_obj_t *s_confirm_title, *s_confirm_yes, *s_confirm_countdown;
+static lv_obj_t *s_confirm_title, *s_confirm_yes, *s_confirm_no;
+static lv_obj_t *s_confirm_countdown;
 static lv_obj_t *s_confirm_bar;
 static int s_confirm_kind = -1;
+
+static ui_layout_t s_layout = UI_LAYOUT_CLASSIC;
+
+/* ---------- ボタンを指すタブ ----------
+ * UI_LAYOUT_BUTTONSで、ボタンの案内を画面の辺に接したタブとして描く。
+ * 角丸の半径の分だけ画面の外にはみ出させ、辺に付いた側の角を隠す */
+#define C_TAB lv_color_hex(0x3A3A3C)
+#define TAB_RADIUS 6
+
+typedef enum { TAB_NONE, TAB_LEFT, TAB_BOTTOM } tab_edge_t;
+
+static void set_tab(lv_obj_t *label, tab_edge_t edge) {
+  bool on = edge != TAB_NONE;
+  lv_obj_set_style_bg_color(label, C_TAB, 0);
+  lv_obj_set_style_bg_opa(label, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  lv_obj_set_style_radius(label, on ? TAB_RADIUS : 0, 0);
+  /* 画面の外に隠れる半径の分を、辺に付いた側の余白に足す */
+  lv_obj_set_style_pad_left(label, on ? 10 + (edge == TAB_LEFT ? TAB_RADIUS : 0) : 0, 0);
+  lv_obj_set_style_pad_right(label, on ? 10 : 0, 0);
+  lv_obj_set_style_pad_top(label, on ? 5 : 0, 0);
+  lv_obj_set_style_pad_bottom(label, on ? 5 + (edge == TAB_BOTTOM ? TAB_RADIUS : 0) : 0, 0);
+}
 
 /* ---------- 設定画面 ---------- */
 static lv_obj_t *s_setup_scr;
@@ -167,18 +190,14 @@ static void build_confirm(void) {
 
   s_confirm_yes = make_label(s_confirm_scr, &lv_font_montserrat_14, C_TEXT,
                              "");
-  lv_obj_set_pos(s_confirm_yes, 14, 44);
-  lv_obj_t *no = make_label(s_confirm_scr, &lv_font_montserrat_14, C_TEXT,
-                            "B   cancel");
-  lv_obj_set_pos(no, 14, 64);
+  s_confirm_no = make_label(s_confirm_scr, &lv_font_montserrat_14, C_TEXT, "");
+  /* 位置は配置によって変わるため、ui_show_confirmで決める */
 
   s_confirm_countdown = make_label(s_confirm_scr, &lv_font_montserrat_12,
                                    C_DIM, "");
-  lv_obj_set_pos(s_confirm_countdown, 14, 92);
 
   s_confirm_bar = lv_bar_create(s_confirm_scr);
   lv_obj_set_size(s_confirm_bar, UI_WIDTH - 28, 6);
-  lv_obj_set_pos(s_confirm_bar, 14, 114);
   lv_obj_set_style_bg_color(s_confirm_bar, C_OFF, LV_PART_MAIN);
   lv_obj_set_style_bg_color(s_confirm_bar, C_WARN, LV_PART_INDICATOR);
 }
@@ -204,6 +223,12 @@ static void build_setup(void) {
   lv_obj_t *l3 = make_label(s_setup_scr, &lv_font_montserrat_14, C_TEXT,
                             "3. Enter Wi-Fi & MQTT");
   lv_obj_set_pos(l3, 8, 100);
+}
+
+void ui_set_layout(ui_layout_t layout) {
+  s_layout = layout;
+  /* 確認ダイアログの文言を次の表示で作り直す */
+  s_confirm_kind = -1;
 }
 
 void ui_init(void) {
@@ -277,10 +302,20 @@ void ui_show_status(const ui_status_t *s) {
     lv_obj_set_style_bg_opa(s_bottom, LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_font(s_bottom_label, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_bottom_label, C_OFF, 0);
-    set_text_if_changed(s_bottom_label, "hold B: setup");
+    /* UI_LAYOUT_BUTTONSでは、画面の真下にあるBを下向きの矢印で指す */
+    set_text_if_changed(s_bottom_label, s_layout == UI_LAYOUT_BUTTONS
+                                            ? LV_SYMBOL_DOWN "  hold: setup"
+                                            : "hold B: setup");
   }
+  bool tab = !s->ringing && s_layout == UI_LAYOUT_BUTTONS;
+  set_tab(s_bottom_label, tab ? TAB_BOTTOM : TAB_NONE);
+  if (tab)
+    lv_obj_set_style_text_color(s_bottom_label, C_DIM, 0);
   if (s->ringing) {
     lv_obj_center(s_bottom_label);
+  } else if (tab) {
+    /* 画面の真下にあるBに向けて、下の辺に接したタブにする */
+    lv_obj_align(s_bottom_label, LV_ALIGN_BOTTOM_MID, 0, TAB_RADIUS);
   } else {
     /* 帯を表示しないときは、文字の上端を帯の上端にそろえ、ほかの段と同じ間隔にする */
     lv_obj_align(s_bottom_label, LV_ALIGN_TOP_MID, 0, HINT_TOP_OFFSET);
@@ -300,8 +335,28 @@ void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec) {
     set_text_if_changed(s_confirm_title,
                         off ? LV_SYMBOL_POWER "  POWER OFF?"
                             : LV_SYMBOL_SETTINGS "  SETUP MODE?");
-    set_text_if_changed(s_confirm_yes,
-                        off ? "A   yes, shut down" : "A   yes, open setup");
+    if (s_layout == UI_LAYOUT_BUTTONS) {
+      /* 承認のAは画面の左、取り消しのBは画面の真下にある。矢印でそれぞれを指す */
+      set_text_if_changed(s_confirm_yes, off ? LV_SYMBOL_LEFT "  yes, shut down"
+                                             : LV_SYMBOL_LEFT "  yes, open setup");
+      set_text_if_changed(s_confirm_no, LV_SYMBOL_DOWN "  cancel");
+      set_tab(s_confirm_yes, TAB_LEFT);
+      set_tab(s_confirm_no, TAB_BOTTOM);
+      lv_obj_set_pos(s_confirm_yes, -TAB_RADIUS, 40);
+      lv_obj_set_pos(s_confirm_countdown, 14, 72);
+      lv_obj_set_pos(s_confirm_bar, 14, 90);
+      lv_obj_align(s_confirm_no, LV_ALIGN_BOTTOM_MID, 0, TAB_RADIUS);
+    } else {
+      set_text_if_changed(s_confirm_yes,
+                          off ? "A   yes, shut down" : "A   yes, open setup");
+      set_text_if_changed(s_confirm_no, "B   cancel");
+      set_tab(s_confirm_yes, TAB_NONE);
+      set_tab(s_confirm_no, TAB_NONE);
+      lv_obj_set_pos(s_confirm_yes, 14, 44);
+      lv_obj_set_pos(s_confirm_no, 14, 64);
+      lv_obj_set_pos(s_confirm_countdown, 14, 92);
+      lv_obj_set_pos(s_confirm_bar, 14, 114);
+    }
   }
 
   if (remain_sec < 0)

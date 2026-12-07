@@ -49,8 +49,23 @@ typedef enum {
   UI_CONFIRM_SETUP,
 } ui_confirm_kind_t;
 
+/*
+ * ボタンの案内の配置。2026-12-07時点では比較のために2つを残している。HIR-56
+ *   UI_LAYOUT_CLASSIC: 従来の配置。ボタンは「A」「B」の名前で案内する
+ *   UI_LAYOUT_BUTTONS: 本体を従来と上下逆に持ち、画面の真下にB、左にAが来る向きで使う。
+ *                      案内に矢印を付け、ボタンのある辺に寄せて表示する。
+ *                      実機では画面の向きも180度回す
+ */
+typedef enum {
+  UI_LAYOUT_CLASSIC = 0,
+  UI_LAYOUT_BUTTONS,
+} ui_layout_t;
+
 /* lv_init()とディスプレイの作成のあとに1回だけ呼び出す */
 void ui_init(void);
+
+/* 配置を切り替える。次にui_show_*を呼んだときに反映される */
+void ui_set_layout(ui_layout_t layout);
 
 /* 通常画面に切り替えて内容を更新する */
 void ui_show_status(const ui_status_t *s);

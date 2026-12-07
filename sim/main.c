@@ -134,6 +134,19 @@ static int run_shots(const char *dir) {
   }
   lv_refr_now(NULL);
   rc |= save_shot(dir, "10_connecting_off");
+
+  /* HIR-56のボタンの位置を示す配置。比較のために従来の配置と並べて残す */
+  ui_set_layout(UI_LAYOUT_BUTTONS);
+  render(VIEW_STATUS, &ok, 0);
+  rc |= save_shot(dir, "b01_status");
+  render(VIEW_STATUS, &ringing, 0);
+  rc |= save_shot(dir, "b03_ringing");
+  render(VIEW_CONFIRM_OFF, &ok, 10);
+  render(VIEW_CONFIRM_OFF, &ok, 6);
+  rc |= save_shot(dir, "b06_confirm_poweroff");
+  render(VIEW_CONFIRM_SETUP, &ok, 10);
+  rc |= save_shot(dir, "b07_confirm_setup");
+  ui_set_layout(UI_LAYOUT_CLASSIC);
   return rc;
 }
 
@@ -150,6 +163,23 @@ static int g_ratio = 1;
 /* macOSのウィンドウの角丸で画面が欠けないよう、周囲に設ける余白 */
 static const int PAD_PT = 16;
 
+static ui_layout_t g_layout = UI_LAYOUT_CLASSIC;
+
+/* 本体のボタンの位置を、画面の周りの余白に描く。HIR-56の配置の比較用。
+ * UI_LAYOUT_BUTTONSは画面の真下にB、左にAが来る向き。従来の向きはその上下逆で、
+ * 上にB、右にAが来る。Aは本体正面の大きいボタンで青、Bは側面のボタンで灰色にする */
+static void draw_buttons(int pad, int w, int h) {
+  int t = 6 * g_ratio, gap = 3 * g_ratio;
+  int bw = 56 * g_zoom, ah = 72 * g_zoom;
+  bool flipped = g_layout == UI_LAYOUT_BUTTONS;
+  SDL_Rect b = {pad + (w - bw) / 2, flipped ? pad + h + gap : pad - gap - t, bw, t};
+  SDL_Rect a = {flipped ? pad - gap - t : pad + w + gap, pad + (h - ah) / 2, t, ah};
+  SDL_SetRenderDrawColor(g_ren, 0x0A, 0x97, 0xE3, 255);
+  SDL_RenderFillRect(g_ren, &a);
+  SDL_SetRenderDrawColor(g_ren, 0x9A, 0x9A, 0xA0, 255);
+  SDL_RenderFillRect(g_ren, &b);
+}
+
 static void present(void) {
   int pad = PAD_PT * g_ratio;
   SDL_Rect dst = {pad, pad, UI_WIDTH * g_zoom, UI_HEIGHT * g_zoom};
@@ -157,6 +187,7 @@ static void present(void) {
   SDL_SetRenderDrawColor(g_ren, 0x2A, 0x2A, 0x2E, 255);
   SDL_RenderClear(g_ren);
   SDL_RenderCopy(g_ren, g_tex, NULL, &dst);
+  draw_buttons(pad, dst.w, dst.h);
   SDL_RenderPresent(g_ren);
 }
 
@@ -213,6 +244,7 @@ static void print_help(void) {
        "  w Wi-Fi    q MQTT   (off -> connecting -> ok)\n"
        "  t time sync   a alarms\n"
        "  r ringing  p pause  n NFC required\n"
+       "  l layout (classic / buttons). A is blue, B is gray around the screen\n"
        "  Esc quit");
 }
 
@@ -271,6 +303,13 @@ static int run_window(void) {
       case SDLK_r: st.ringing = !st.ringing; break;
       case SDLK_p: st.muted = !st.muted; break;
       case SDLK_n: st.nfc_required = !st.nfc_required; break;
+      case SDLK_l:
+        g_layout = g_layout == UI_LAYOUT_CLASSIC ? UI_LAYOUT_BUTTONS : UI_LAYOUT_CLASSIC;
+        ui_set_layout(g_layout);
+        SDL_SetWindowTitle(g_win, g_layout == UI_LAYOUT_CLASSIC ? "OneAlarm sim - classic"
+                                                                : "OneAlarm sim - buttons");
+        /* 確認ダイアログの残り時間を作り直さないよう、表示中の画面のまま描き直す */
+        break;
       default: dirty = false; break;
       }
     }

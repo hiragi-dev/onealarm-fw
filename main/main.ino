@@ -83,6 +83,14 @@ static const char *TZ_INFO = "JST-9";
 static const char *NTP1 = "ntp.nict.jp";
 static const char *NTP2 = "pool.ntp.org";
 
+// ボタンの案内の配置。HIR-56で比較中のため、2026-12-07時点では従来の0のままにする。
+// 1にすると、本体を従来と上下逆に持つ向きで画面を表示し、画面の真下にあるBと左にあるAを
+// 矢印付きのタブで指す。詳細はsrc/ui/ui.hのui_layout_t。
+// 書き換えずに試すときは、arduino-cliに --build-property "compiler.cpp.extra_flags=-DUI_BUTTON_LAYOUT=1" を渡す
+#ifndef UI_BUTTON_LAYOUT
+#define UI_BUTTON_LAYOUT 0
+#endif
+
 // 層5の実機テスト用のビルド。scripts/device_test.shがコンパイル時に
 // ONEALARM_TEST_BUILDと下のTEST_MQTT_*を定義する。通常のビルドでは定義しない。
 // テスト用のビルドは次の点が本番と異なる。
@@ -495,6 +503,9 @@ static void uiBegin() {
   lv_display_set_buffers(disp, g_lvBuf, nullptr, sizeof(g_lvBuf),
                          LV_DISPLAY_RENDER_MODE_PARTIAL);
   ui_init();
+#if UI_BUTTON_LAYOUT
+  ui_set_layout(UI_LAYOUT_BUTTONS);
+#endif
 }
 
 // LVGLの描画処理を実行する。loopと設定ポータルの両方から毎周回呼び出す
@@ -777,7 +788,11 @@ void setup() {
   // M5Unifiedに先に読み出されないよう、M5.BtnPWRを無効にする
   cfg.pmic_button = false;
   M5.begin(cfg);
+#if UI_BUTTON_LAYOUT
+  M5.Display.setRotation(3);
+#else
   M5.Display.setRotation(1);
+#endif
   // 設定ポータルより先に画面を使用できるようにする
   uiBegin();
   M5.Speaker.begin();
