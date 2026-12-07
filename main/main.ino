@@ -55,6 +55,8 @@
 #include <lvgl.h>
 // 画面の描画処理。sim/のシミュレーターと共通
 #include "src/ui/ui.h"
+// アラームのロジック。test/のテストと共通
+#include "src/core/alarm_core.h"
 
 // ===================== ユーザー設定 =====================
 // Wi-FiとMQTTの資格情報はビルドに含めず、SoftAPの設定ページから
@@ -84,14 +86,6 @@ static const char *NTP2 = "pool.ntp.org";
 // スピーカーの音量。バッテリー駆動時は75%未満、つまり190以下を推奨
 static const uint8_t SPK_VOLUME = 150;
 
-// 再起動時に鳴動状態を復元する猶予の秒数。
-// 電源が切れる直前に鳴動していたアラームは、鳴動開始からこの秒数以内であれば復帰後も鳴動を続ける。
-// 瞬間的な停電で目覚ましが停止するのを防ぐため。この秒数を超えたものは時刻を過ぎたアラームとみなし、
-// 復元せずに次回の予定に回す。
-// 0にすると鳴動状態を一切復元しない。Rust版は無条件に復元する。
-// 300秒は5分
-static const time_t RINGING_RESUME_GRACE_SEC = 300;
-
 // 1: ESP32内蔵のルート証明書バンドルで検証する。推奨
 // 0: 証明書を検証しない。動作確認用で、本番では使用しない
 #define USE_CERT_BUNDLE 1
@@ -101,48 +95,6 @@ extern const uint8_t
 extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 #endif
 // =======================================================
-
-// ---------- アラームモデル ----------
-struct Alarm {
-  // UUID v4
-  String id;
-  uint8_t hour = 0;
-  uint8_t minute = 0;
-  // ビットnがtm_wdayのnに対応する。bit0が日曜、bit6が土曜
-  uint8_t days = 0;
-  bool enabled = true;
-  bool hasStopMethod = false;
-  // hasStopMethodがfalseの場合はnullとして扱う
-  String stopMethodId;
-
-  // 0はスケジュールなしを表す
-  time_t nextWakeup = 0;
-  bool ringing = false;
-  // 鳴動を開始した予定時刻。ringingがfalseなら0
-  time_t ringingSince = 0;
- 
-  // NFCを使用した二要素認証のアラームかどうか。
-  // loadStateは保存値を読み込まないため、初期値がないと再起動後に不定値になる
-  bool isNfcEnabled = false;
-  // NFC認証に成功したかどうか
-  bool isNfcVerified = false;
-};
-
-static std::vector<Alarm> g_alarms;
-
-// NVSから読み込んだ、復元待ちの鳴動状態。時刻が確定してからrestoreRinging()で判定する
-struct RingRestore {
-  String id;
-  time_t since;
-};
-static std::vector<RingRestore> g_ringRestore;
-
-// NTP同期後にスケジュールを再計算したかどうか。再計算が完了するまでアラームを発火しない
-static bool g_scheduleReady = false;
-
-// pauseによるミュート期間。Rust版のMuteStatusに相当する
-static bool g_muteActive = false;
-static uint32_t g_muteUntilMs = 0;
 
 // 電源ボタンを処理するM5PM1の制御。
 // M5StickS3の電源ボタンは、ESP32-S3ではなくPMICのM5PM1が処理する。そのため、
@@ -223,19 +175,6 @@ static String T_COMMAND, T_ALARMS, T_STATUS, T_RINGING;
 static std::vector<String> g_pending;
 
 // ---------- ユーティリティ ----------
-static const char *WD_NAMES[7] = {"Sun", "Mon", "Tue", "Wed",
-                                  "Thu", "Fri", "Sat"};
-// 出力はMonからSunの順
-static const int WD_ORDER[7] = {1, 2, 3, 4, 5, 6, 0};
-
-static int wdayFromName(const char *s) {
-  for (int i = 0; i < 7; i++) {
-    if (strcasecmp(s, WD_NAMES[i]) == 0)
-      return i;
-  }
-  return -1;
-}
-
 static String makeUuidV4() {
   uint8_t b[16];
   esp_fill_random(b, sizeof(b));
@@ -255,417 +194,25 @@ static bool timeIsSynced() {
   return time(nullptr) > 1700000000;
 }
 
-static bool isMuted() {
-  if (!g_muteActive)
-    return false;
-  if ((int32_t)(millis() - g_muteUntilMs) >= 0) {
-    g_muteActive = false;
-    return false;
+// ---------- アラームのロジック。処理はsrc/core/alarm_core.cppにあり、test/のテストと共通 ----------
+// alarm_coreからの送信、保存、ログを、MQTTとNVSとSerialにつなぐ
+class DevicePort : public core::AlarmCorePort {
+public:
+  void publish(core::Topic topic, const std::string &payload) override {
+    const String &t = topic == core::Topic::Alarms ? T_ALARMS
+                      : topic == core::Topic::Status ? T_STATUS
+                                                     : T_RINGING;
+    g_mqtt.publish(t.c_str(), payload.c_str());
   }
-  return true;
-}
-
-static Alarm *findAlarm(const String &id) {
-  for (auto &a : g_alarms) {
-    if (a.id == id)
-      return &a;
+  void persist(const std::string &state) override {
+    // NVSの文字列の上限は約4000バイト
+    g_prefs.putString("state", state.c_str());
   }
-  return nullptr;
-}
-
-/*
- * 次の発火時刻を求める。Rust版のAlarm::next_wakeup_fromと同じ動作:
- *   - 無効、または曜日が空なら発火しない
- *   - 1秒の猶予を設け、わずかに過去の時刻は直ちに発火する時刻とみなす
- *   - その場合の発火時刻は、fromに渡された現在時刻に丸める
- */
-static time_t computeNextWakeup(const Alarm &a, time_t from) {
-  if (!a.enabled || a.days == 0)
-    return 0;
-
-  struct tm base;
-  localtime_r(&from, &base);
-
-  for (int i = 0; i < 8; i++) {
-    struct tm cand = base;
-    cand.tm_mday += i;
-    cand.tm_hour = a.hour;
-    cand.tm_min = a.minute;
-    cand.tm_sec = 0;
-    cand.tm_isdst = -1;
-
-    // ここで日付が正規化される
-    time_t c = mktime(&cand);
-    if (c == (time_t)-1)
-      continue;
-
-    struct tm norm;
-    localtime_r(&c, &norm);
-    if ((a.days & (1 << norm.tm_wday)) == 0)
-      continue;
-
-    // candidate + tolerance > now
-    if (c + 1 > from) {
-      return (c > from) ? c : from;
-    }
-  }
-  return 0;
-}
-
-static void rescheduleAll(time_t from) {
-  for (auto &a : g_alarms) {
-    a.nextWakeup = computeNextWakeup(a, from);
-  }
-}
-
-// ---------- 永続化。NVSに保存し、Rust版のalarms.jsonに相当する ----------
-static void alarmToJson(const Alarm &a, JsonObject o) {
-  o["id"] = a.id;
-  char t[6];
-  snprintf(t, sizeof(t), "%02u:%02u", a.hour, a.minute);
-  o["time"] = t;
-  JsonArray days = o["days_of_week"].to<JsonArray>();
-  for (int i = 0; i < 7; i++) {
-    int w = WD_ORDER[i];
-    if (a.days & (1 << w))
-      days.add(WD_NAMES[w]);
-  }
-  o["is_enabled"] = a.enabled;
-  if (a.hasStopMethod) {
-    o["stop_method_id"] = a.stopMethodId;
-  } else {
-    o["stop_method_id"] = nullptr;
-  }
-  o["is_nfc_enabled"] = a.isNfcEnabled;
-  o["is_nfc_verified"] = a.isNfcVerified;
-}
-
-static void persistState() {
-  JsonDocument doc;
-  JsonArray arr = doc["alarms"].to<JsonArray>();
-  for (const auto &a : g_alarms)
-    alarmToJson(a, arr.add<JsonObject>());
-  // 鳴動中のアラームは鳴動開始時刻も保存する。再起動時の復元判定に使用する
-  JsonArray ring = doc["ringing"].to<JsonArray>();
-  for (const auto &a : g_alarms) {
-    if (!a.ringing)
-      continue;
-    JsonObject o = ring.add<JsonObject>();
-    o["id"] = a.id;
-    o["since"] = (int64_t)a.ringingSince;
-  }
-
-  String out;
-  serializeJson(doc, out);
-  // NVSの文字列の上限は約4000バイト
-  g_prefs.putString("state", out);
-}
-
-static void loadState() {
-  String raw = g_prefs.getString("state", "");
-  if (raw.length() == 0)
-    return;
-
-  JsonDocument doc;
-  if (deserializeJson(doc, raw)) {
-    Serial.println("[store] 保存データが壊れています。空で起動します");
-    return;
-  }
-
-  JsonArrayConst arr = doc["alarms"].as<JsonArrayConst>();
-  for (JsonObjectConst o : arr) {
-    Alarm a;
-    a.id = String(o["id"].as<const char *>());
-    const char *t = o["time"] | "00:00";
-    a.hour = atoi(t);
-    a.minute = atoi(t + 3);
-    for (JsonVariantConst d : o["days_of_week"].as<JsonArrayConst>()) {
-      int w = wdayFromName(d.as<const char *>());
-      if (w >= 0)
-        a.days |= (1 << w);
-    }
-    a.enabled = o["is_enabled"] | true;
-    if (!o["stop_method_id"].isNull()) {
-      a.hasStopMethod = true;
-      a.stopMethodId = String(o["stop_method_id"].as<const char *>());
-    }
-    g_alarms.push_back(a);
-  }
-
-  // 終了時に鳴動中だったアラーム。ここではringingをtrueにしない。
-  // NTP同期前は、時刻を過ぎたアラームかどうかを判定できないため、
-  // 時刻が確定してからrestoreRinging()で判定する
-  for (JsonObjectConst o : doc["ringing"].as<JsonArrayConst>()) {
-    const char *id = o["id"];
-    if (!id)
-      continue;
-    g_ringRestore.push_back({String(id), (time_t)(o["since"] | (int64_t)0)});
-  }
-}
-
-/*
- * 再起動前に鳴動していたアラームの鳴動を復元する。時刻が確定してから一度だけ呼び出すこと。
- * Rust版のwith_ringer_and_storeはringing_idsを無条件にstart_ringingするが、
- * こちらは鳴動開始からRINGING_RESUME_GRACE_SEC以内のものだけを復元する。
- * 電源が切れている間に時刻を過ぎたアラームは、起動直後には鳴動せず、
- * computeNextWakeupで求めた次回の予定に回る。
- */
-static void restoreRinging() {
-  time_t now = time(nullptr);
-  for (const auto &r : g_ringRestore) {
-    Alarm *a = findAlarm(r.id);
-    if (!a)
-      continue;
-    if (r.since <= 0 || now - r.since > RINGING_RESUME_GRACE_SEC) {
-      Serial.printf("[boot] %s は時間が過ぎているため鳴動を復元しません\n",
-                    a->id.c_str());
-      continue;
-    }
-    a->ringing = true;
-    a->ringingSince = r.since;
-    Serial.printf("[boot] %s の鳴動を再開します\n", a->id.c_str());
-  }
-  g_ringRestore.clear();
-  persistState();
-}
-
-// ---------- MQTT ----------
-static void publishAlarms() {
-  std::vector<const Alarm *> sorted;
-  for (const auto &a : g_alarms)
-    sorted.push_back(&a);
-  std::sort(sorted.begin(), sorted.end(), [](const Alarm *x, const Alarm *y) {
-    return (x->hour * 60 + x->minute) < (y->hour * 60 + y->minute);
-  });
-
-  JsonDocument doc;
-  JsonArray arr = doc.to<JsonArray>();
-  for (const Alarm *a : sorted)
-    alarmToJson(*a, arr.add<JsonObject>());
-
-  String out;
-  serializeJson(doc, out);
-  g_mqtt.publish(T_ALARMS.c_str(), out.c_str());
-}
-
-static void publishRingingStatus() {
-  JsonDocument doc;
-  JsonArray ids = doc["ringing_ids"].to<JsonArray>();
-  for (const auto &a : g_alarms) {
-    if (a.ringing)
-      ids.add(a.id);
-  }
-  doc["is_ringing"] = ids.size() > 0;
-
-  String out;
-  serializeJson(doc, out);
-  g_mqtt.publish(T_RINGING.c_str(), out.c_str());
-}
-
-static void publishStatus() {
-  g_mqtt.publish(T_STATUS.c_str(), "{\"online\":true}");
-}
-
-static void stopAllRinging() {
-  std::vector<String> stopped;
-  for (auto &a : g_alarms) {
-    if (a.ringing) {
-      a.ringing = false;
-      // 停止時にNFC認証をリセットする
-      a.isNfcVerified = false;
-      a.ringingSince = 0;
-      stopped.push_back(a.id);
-    }
-  }
-
-  // 停止したアラームだけは現在時刻の2秒後を起点にし、1秒の猶予による即時の再発火を防ぐ。
-  // 待機中だったアラームは、nowを起点に通常どおり再計算する。
-  time_t now = time(nullptr);
-  for (auto &a : g_alarms) {
-    bool wasRinging =
-        std::find(stopped.begin(), stopped.end(), a.id) != stopped.end();
-    a.nextWakeup = computeNextWakeup(a, wasRinging ? now + 2 : now);
-  }
-  persistState();
-}
-
-// JSONからアラーム1件を作成する。addとeditで共通
-static bool parseAlarmFields(JsonDocument &doc, Alarm &a) {
-  const char *t = doc["time"];
-  if (!t || strlen(t) < 4)
-    return false;
-  a.hour = atoi(t);
-  a.minute = atoi(t + 3);
-  if (a.hour > 23 || a.minute > 59)
-    return false;
-
-  a.days = 0;
-  for (JsonVariantConst d : doc["days_of_week"].as<JsonArrayConst>()) {
-    int w = wdayFromName(d.as<const char *>());
-    if (w >= 0)
-      a.days |= (1 << w);
-  }
-  a.enabled = doc["is_enabled"] | true;
-
-  if (!doc["stop_method_id"].isNull()) {
-    a.hasStopMethod = true;
-    a.stopMethodId = String(doc["stop_method_id"].as<const char *>());
-  } else {
-    a.hasStopMethod = false;
-    a.stopMethodId = "";
-  }
-
-  a.isNfcEnabled = doc["is_nfc_enabled"] | false;
-  a.isNfcVerified = doc["is_nfc_verified"] | false;
-
-  return true;
-}
-
-// 鳴動中のアラームに、NFCが必須で未認証のものが1つでも含まれているかを判定する。
-// 最初に見つかった鳴動中のアラームだけを判定すると、NFCなしのアラームが先に
-// 見つかった場合に、NFCが必須のアラームが認証なしで停止されてしまう
-static bool nfcGateBlocking() {
-  for (const auto &a : g_alarms) {
-    if (a.ringing && a.isNfcEnabled && !a.isNfcVerified)
-      return true;
-  }
-  return false;
-}
-
-static void handleCommand(const String &payload) {
-  JsonDocument doc;
-  if (deserializeJson(doc, payload)) {
-    Serial.printf("[mqtt] 不正なペイロード: %s\n", payload.c_str());
-    return;
-  }
-  const char *type = doc["type"];
-  if (!type)
-    return;
-
-  time_t now = time(nullptr);
-
-  if (strcmp(type, "add") == 0) {
-    Alarm a;
-    a.id = makeUuidV4();
-    if (!parseAlarmFields(doc, a))
-      return;
-
-
-    a.nextWakeup = computeNextWakeup(a, now);
-    g_alarms.push_back(a);
-    persistState();
-    Serial.printf("[cmd] added %s %02u:%02u %s\n", a.id.c_str(), a.hour, a.minute, a.isNfcEnabled ? "NFC" : "no NFC");
-
-  } else if (strcmp(type, "edit") == 0) {
-    const char *id = doc["id"];
-    if (!id)
-      return;
-    Alarm a;
-    a.id = String(id);
-    if (!parseAlarmFields(doc, a))
-      return;
-    Alarm *old = findAlarm(a.id);
-    if (old) {
-      // 全項目を置き換え、項目ごとのマージはしない
-      *old = a;
-    } else {
-      // Rust版と同じく、未知のidなら新規に作成する
-      g_alarms.push_back(a);
-    }
-    rescheduleAll(now);
-    persistState();
-    Serial.printf("[cmd] edited %s %s\n", a.id.c_str(), a.isNfcEnabled ? "NFC" : "no NFC");
-
-  } else if (strcmp(type, "delete") == 0) {
-    const char *id = doc["id"];
-    if (!id)
-      return;
-    String target(id);
-    g_alarms.erase(
-        std::remove_if(g_alarms.begin(), g_alarms.end(),
-                       [&](const Alarm &a) { return a.id == target; }),
-        g_alarms.end());
-    rescheduleAll(now);
-    persistState();
-    Serial.printf("[cmd] deleted %s\n", target.c_str());
-
-  } else if (strcmp(type, "list") == 0) {
-    publishAlarms();
-
-  } else if (strcmp(type, "ringing_status") == 0) {
-    publishRingingStatus();
-
-  } else if (strcmp(type, "pause") == 0) {
-    Alarm *ringing_alarm = nullptr;
-    for (const auto &a : g_alarms) {
-      if (a.ringing) {
-        ringing_alarm = const_cast<Alarm *>(&a);
-        break;
-      }
-    }
-
-    if (!ringing_alarm) {
-      Serial.printf("[cmd] pause failed: no ringing alarm found\n");
-      return;
-    }
-
-    // 鳴動中のアラームのうち1つでもNFCが未認証なら、pauseを受け付けない
-    if (nfcGateBlocking()) {
-      Serial.printf("[cmd] pause failed: NFC認証が必要なアラームです\n");
-      return;
-    }
-
-    uint32_t ms = doc["duration_ms"] | 0;
-    // 上書きする。残り時間への加算はしない
-    g_muteUntilMs = millis() + ms;
-    g_muteActive = ms > 0;
-    Serial.printf("[cmd] paused %u ms\n", ms);
-
-  } else if (strcmp(type, "verify_nfc") == 0) {
-    Alarm *ringing_alarm = nullptr;
-    for (const auto &a : g_alarms) {
-      if (a.ringing) {
-        ringing_alarm = const_cast<Alarm *>(&a);
-        break;
-      }
-    }
-
-    if (!ringing_alarm) {
-      Serial.printf("[cmd] nfc_verify failed: no ringing alarm found\n");
-      return;
-    }
-
-    ringing_alarm->isNfcVerified = true;
-    persistState();
-    Serial.printf("[cmd] nfc_verify succeeded for %s\n", ringing_alarm->id.c_str());
-  } else if (strcmp(type, "stop") == 0) {
-    Alarm *ringing_alarm = nullptr;
-    for (const auto &a : g_alarms) {
-      if (a.ringing) {
-        ringing_alarm = const_cast<Alarm *>(&a);
-        break;
-      }
-    }
-
-    if (!ringing_alarm) {
-      Serial.printf("[cmd] stop failed: no ringing alarm found\n");
-      stopAllRinging();
-      return;
-    }
-
-    // pauseと同じく、鳴動中のアラームをすべて確認して判定する
-    if (nfcGateBlocking()) {
-      Serial.printf("[cmd] stop failed: NFC認証が必要なアラームです\n");
-      return;
-    }
-    
-    stopAllRinging();
-    Serial.println("[cmd] stopped all ringing alarms");
-
-  } else if (strcmp(type, "status") == 0) {
-    publishStatus();
-  }
-}
+  std::string newId() override { return makeUuidV4().c_str(); }
+  void log(const std::string &line) override { Serial.println(line.c_str()); }
+};
+static DevicePort g_port;
+static core::AlarmCore g_core(g_port);
 
 static void mqttCallback(char *topic, byte *payload, unsigned int len) {
   String s;
@@ -715,66 +262,16 @@ static void ensureMqtt() {
   }
 }
 
-// ---------- 鳴動 & 画面 ----------
-static void checkSchedule() {
-  // NTP同期前に計算したnextWakeupは1970年を基準とした誤った値のため、
-  // 同期後の再計算が完了するまでは発火しない
-  if (!g_scheduleReady)
-    return;
-  time_t now = time(nullptr);
-  bool changed = false;
-
-  for (auto &a : g_alarms) {
-    if (a.nextWakeup == 0 || now < a.nextWakeup)
-      continue;
-    if (!a.ringing) {
-      a.ringing = true;
-      a.ringingSince = a.nextWakeup;
-      Serial.printf("[ring] %s %02u:%02u\n", a.id.c_str(), a.hour, a.minute);
-    }
-    // 発火後は2秒後を起点に次回を計算し、同じ日の再発火を防ぐ
-    a.nextWakeup = computeNextWakeup(a, a.nextWakeup + 2);
-    changed = true;
-  }
-  if (changed)
-    persistState();
-}
-
-static bool anyRinging() {
-  for (const auto &a : g_alarms) {
-    if (a.ringing)
-      return true;
-  }
-  return false;
-}
-
+// ---------- 鳴動 ----------
+// 鳴動中は1秒ごとにビープ音を鳴らし、鳴動状態を送信する。判定はalarm_coreで行う
 static void ringTick() {
   static uint32_t last = 0;
   if (millis() - last < 1000)
     return;
   last = millis();
-  if (anyRinging() && !isMuted()) {
-    Alarm *ringing_alarm = nullptr;
-    for (const auto &a : g_alarms) {
-      if (a.ringing) {
-        ringing_alarm = const_cast<Alarm *>(&a);
-        break;
-      }
-    }
-
-    if (!ringing_alarm) {
-      Serial.println("[ring] error: no ringing alarm found");
-      return;
-    }
-
-    if (ringing_alarm->isNfcVerified) {
-      M5.Speaker.tone(2000, 250);
-    } else {
-      M5.Speaker.tone(2000, 450);
-    }
-
-    publishRingingStatus();
-  }
+  uint32_t beepMs = g_core.ringBeepMs(millis());
+  if (beepMs > 0)
+    M5.Speaker.tone(2000, beepMs);
 }
 
 // ---------- 電源ボタンとM5PM1 ----------
@@ -946,7 +443,7 @@ static void powerButtonTask(void *) {
 static void powerOffConfirmed() {
   Serial.println("[power] 確認済み。電源を切ります");
   // 鳴動中のアラームも含めて保存してから電源を切る
-  persistState();
+  g_core.persist();
   M5.Speaker.stop();
   M5.Display.fillScreen(TFT_BLACK);
   if (pm1Lock()) {
@@ -1014,14 +511,14 @@ static bool confirmTick(bool allowSetup) {
     confirm_t open = CONFIRM_NONE;
     if (g_powerOffRequested) {
       // 鳴動中は電源ボタンの操作を受け付けない
-      if (anyRinging()) {
+      if (g_core.anyRinging()) {
         Serial.println("[power] 鳴動中は電源を切れません");
       } else {
         open = CONFIRM_POWEROFF;
       }
     } else if (allowSetup && g_setupRequested) {
       // 鳴動中に設定モードへ移行すると停止できなくなるため、受け付けない
-      if (anyRinging()) {
+      if (g_core.anyRinging()) {
         Serial.println("[setup] 鳴動中は設定モードに入れません");
       } else {
         open = CONFIRM_SETUP;
@@ -1048,7 +545,7 @@ static bool confirmTick(bool allowSetup) {
   g_setupRequested = false;
 
   // 表示中にアラームの鳴動が始まったら、電源OFFの確認を取り消す
-  if (g_confirm == CONFIRM_POWEROFF && anyRinging()) {
+  if (g_confirm == CONFIRM_POWEROFF && g_core.anyRinging()) {
     g_confirm = CONFIRM_NONE;
     Serial.println("[power] 鳴動が始まったので電源OFFの確認を取り消しました");
     return false;
@@ -1108,26 +605,22 @@ static void drawUi() {
   }
   s.wifi_ok = WiFi.status() == WL_CONNECTED;
   s.mqtt_ok = g_mqtt.connected();
-  s.alarm_count = (unsigned)g_alarms.size();
+  s.alarm_count = (unsigned)g_core.alarms().size();
 
   // 直近の予定
-  time_t soonest = 0;
-  for (const auto &a : g_alarms) {
-    if (a.nextWakeup && (soonest == 0 || a.nextWakeup < soonest))
-      soonest = a.nextWakeup;
-  }
+  time_t soonest = g_core.soonestWakeup();
   char next[16];
   if (soonest) {
     struct tm t;
     localtime_r(&soonest, &t);
-    snprintf(next, sizeof(next), "%s %02d:%02d", WD_NAMES[t.tm_wday],
+    snprintf(next, sizeof(next), "%s %02d:%02d", core::WD_NAMES[t.tm_wday],
              t.tm_hour, t.tm_min);
     s.next_alarm = next;
   }
 
-  s.ringing = anyRinging();
-  s.muted = isMuted();
-  s.nfc_required = s.ringing && nfcGateBlocking();
+  s.ringing = g_core.anyRinging();
+  s.muted = g_core.isMuted(millis());
+  s.nfc_required = s.ringing && g_core.nfcGateBlocking();
 
   ui_show_status(&s);
 }
@@ -1275,7 +768,7 @@ void setup() {
   T_RINGING = String("eager-alarm/") + g_cfg.deviceId + "/ringing_status";
 
   g_prefs.begin("eager-alarm", false);
-  loadState();
+  g_core.loadState(g_prefs.getString("state", "").c_str());
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -1320,10 +813,8 @@ void loop() {
 
   // 時刻が確定した時点で一度だけスケジュールを計算し、
   // 再起動前の鳴動状態もここで判定する。どちらも正しい現在時刻が必要
-  if (!g_scheduleReady && timeIsSynced()) {
-    rescheduleAll(time(nullptr));
-    restoreRinging();
-    g_scheduleReady = true;
+  if (!g_core.scheduleReady() && timeIsSynced()) {
+    g_core.onTimeSynced(time(nullptr));
   }
 
   // 監視タスクで検出した電源ボタンのダブルクリックと、BtnBの長押しは、どちらも
@@ -1339,15 +830,15 @@ void loop() {
   while (!g_pending.empty()) {
     String cmd = g_pending.front();
     g_pending.erase(g_pending.begin());
-    handleCommand(cmd);
+    g_core.handleCommand(cmd.c_str(), time(nullptr), millis());
   }
 
-  checkSchedule();
+  g_core.checkSchedule(time(nullptr));
   ringTick();
 
   // 鳴動中は電源ボタンを完全に無効化する。鳴動が長引いた場合は予防措置として解除する
   static uint32_t hardLockSince = 0;
-  if (!anyRinging()) {
+  if (!g_core.anyRinging()) {
     hardLockSince = 0;
     setPowerButtonHardLock(false);
   } else if (hardLockSince == 0) {

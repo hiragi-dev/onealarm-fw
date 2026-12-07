@@ -5,3 +5,4 @@ dist/
 .clangd
 sim/build/
 sim/shots/
+test/build/
