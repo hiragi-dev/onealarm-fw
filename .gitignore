@@ -6,3 +6,4 @@ dist/
 sim/build/
 sim/shots/
 test/build/
+__pycache__/

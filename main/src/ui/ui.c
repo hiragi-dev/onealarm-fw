@@ -111,6 +111,9 @@ static void load_if_needed(lv_obj_t *scr) {
     lv_screen_load(scr);
 }
 
+/* 操作のヒントの文字の上端を帯の上端に合わせるための、ラベルの位置のずれ */
+#define HINT_TOP_OFFSET -2
+
 static void build_status(void) {
   s_status_scr = make_screen(C_BG);
 
@@ -124,9 +127,13 @@ static void build_status(void) {
   s_count = make_label(s_status_scr, &lv_font_montserrat_14, C_DIM, "");
   lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -8, 4);
 
+  /* 縦の間隔。上段、時計、次のアラーム、下段の帯の4つの間を、文字の描画部分の間で
+   * 13から14ピクセルにそろえる。上段は5から17、時計は32から65、次のアラームは
+   * 79から92、帯は107から始まる。値はシミュレーターの--shotsの画像で測った */
+
   /* 中段: 時計 */
   s_clock = make_label(s_status_scr, &lv_font_montserrat_48, C_TEXT, "--:--");
-  lv_obj_set_pos(s_clock, 8, 16);
+  lv_obj_set_pos(s_clock, 8, 23);
   s_secs = make_label(s_status_scr, &lv_font_montserrat_20, C_DIM, "");
   lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
 
@@ -272,7 +279,12 @@ void ui_show_status(const ui_status_t *s) {
     lv_obj_set_style_text_color(s_bottom_label, C_OFF, 0);
     set_text_if_changed(s_bottom_label, "hold B: setup");
   }
-  lv_obj_center(s_bottom_label);
+  if (s->ringing) {
+    lv_obj_center(s_bottom_label);
+  } else {
+    /* 帯を表示しないときは、文字の上端を帯の上端にそろえ、ほかの段と同じ間隔にする */
+    lv_obj_align(s_bottom_label, LV_ALIGN_TOP_MID, 0, HINT_TOP_OFFSET);
+  }
 
   load_if_needed(s_status_scr);
 }
