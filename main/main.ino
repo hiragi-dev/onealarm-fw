@@ -280,6 +280,8 @@ static void ensureMqtt() {
     // PubSubClientはQoS 0と1のみに対応する。QoS 2で購読するRust版とはこの点が異なる
     g_mqtt.subscribe(T_COMMAND.c_str(), 1);
     Serial.println("[mqtt] connected");
+    static bool bootMqttLogged = false;
+    bootMarkOnce(bootMqttLogged, "MQTT 接続");
   } else {
     Serial.printf("[mqtt] connect failed rc=%d (次は %lus 後)\n",
                   g_mqtt.state(), (unsigned long)(interval / 1000));
@@ -486,7 +488,26 @@ static uint16_t g_lvBuf[UI_WIDTH * LV_BUF_LINES];
 
 static uint32_t lvTickMs() { return millis(); }
 
+// ---------- 起動にかかる時間の記録（HIR-57） ----------
+// 再起動してから画面が出るまで時間がかかるため、どこで時間を使っているかをシリアルログに出す。
+// 鳴動の復元のログ（[boot]）と紛れないよう、[startup]を付ける。
+// millis()はアプリの開始から数えるので、ブートローダーの時間は含まない。
+// setup()の前半はSerial.begin()より前なので、値だけを取っておき、setup()の最後にまとめて出す
+static uint32_t g_bootM5Ms = 0;
+static uint32_t g_bootUiMs = 0;
+static uint32_t g_bootFirstFlushMs = 0;
+
+// 起動後に一度だけ起きる出来事の時刻を出す。2回目以降は何もしない
+static void bootMarkOnce(bool &done, const char *what) {
+  if (done)
+    return;
+  done = true;
+  Serial.printf("[startup] %lums %s\n", (unsigned long)millis(), what);
+}
+
 static void lvFlush(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
+  if (g_bootFirstFlushMs == 0)
+    g_bootFirstFlushMs = millis();
   // LVGLのRGB565はリトルエンディアンのため、rgb565_tとして渡す
   M5.Display.pushImage(a->x1, a->y1, lv_area_get_width(a),
                        lv_area_get_height(a), (const lgfx::rgb565_t *)px);
@@ -788,6 +809,7 @@ void setup() {
   // M5Unifiedに先に読み出されないよう、M5.BtnPWRを無効にする
   cfg.pmic_button = false;
   M5.begin(cfg);
+  g_bootM5Ms = millis();
 #if UI_BUTTON_LAYOUT
   M5.Display.setRotation(3);
 #else
@@ -795,6 +817,7 @@ void setup() {
 #endif
   // 設定ポータルより先に画面を使用できるようにする
   uiBegin();
+  g_bootUiMs = millis();
   M5.Speaker.begin();
   M5.Speaker.setVolume(SPK_VOLUME);
   Serial.begin(115200);
@@ -850,6 +873,10 @@ void setup() {
 
   // ここではスケジュールを計算しない。起動直後の時刻は1970年で意味がないため、
   // 時刻が確定してからloop()で一度だけ計算する
+
+  Serial.printf("[startup] %lums M5.begin 終了\n", (unsigned long)g_bootM5Ms);
+  Serial.printf("[startup] %lums 画面の初期化 終了\n", (unsigned long)g_bootUiMs);
+  Serial.printf("[startup] %lums setup 終了\n", (unsigned long)millis());
 }
 
 void loop() {
@@ -868,6 +895,17 @@ void loop() {
   if (!g_core.scheduleReady() && timeIsSynced()) {
     g_core.onTimeSynced(time(nullptr));
   }
+
+  // 起動の経過。最初の描画は描画の処理（lvFlush）の中では出さず、ここで出す
+  static bool bootFlushLogged = false, bootWifiLogged = false, bootTimeLogged = false;
+  if (!bootFlushLogged && g_bootFirstFlushMs) {
+    bootFlushLogged = true;
+    Serial.printf("[startup] %lums 最初の描画\n", (unsigned long)g_bootFirstFlushMs);
+  }
+  if (WiFi.status() == WL_CONNECTED)
+    bootMarkOnce(bootWifiLogged, "Wi-Fi 接続");
+  if (timeIsSynced())
+    bootMarkOnce(bootTimeLogged, "時刻同期");
 
   // 監視タスクで検出した電源ボタンのダブルクリックと、BtnBの長押しは、どちらも
   // 確認ダイアログを経由する。
