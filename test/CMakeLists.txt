@@ -31,3 +31,16 @@ target_include_directories(alarm_core_test PRIVATE
   ../main/src/core
   "${ARDUINOJSON_INC}")
 target_compile_options(alarm_core_test PRIVATE -Wall -Wextra)
+
+# onealarm-appの共通テストケースを実機のロジックで実行する。testing.mdの層2。
+# ケースのファイルは実行時に読み込むため、onealarm-appを更新してもビルドし直す必要はない
+set(CONTRACT_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../../onealarm-app/contract/edge-contract.json"
+  CACHE FILEPATH "onealarm-appのcontract/edge-contract.json")
+add_executable(contract_test
+  contract_test.cpp
+  ../main/src/core/alarm_core.cpp)
+target_include_directories(contract_test PRIVATE
+  ../main/src/core
+  "${ARDUINOJSON_INC}")
+target_compile_definitions(contract_test PRIVATE CONTRACT_JSON="${CONTRACT_JSON}")
+target_compile_options(contract_test PRIVATE -Wall -Wextra)

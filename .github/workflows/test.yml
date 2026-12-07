@@ -1,7 +1,7 @@
 name: test
 
 # Macがなくてもファームウェアを検証できるよう、GitHubのLinuxで実行する。
-# testing.mdの層1と、実機用のコンパイルを担当する
+# testing.mdの層1、層2のファームウェア側、実機用のコンパイルを担当する
 on:
   push:
     branches: [main]
@@ -9,6 +9,9 @@ on:
     branches: [main]
   # Actionsタブから手動で再実行するため
   workflow_dispatch:
+  # onealarm-appの共通テストケースが変わったことを検出するため、毎日03:00 JSTに実行する
+  schedule:
+    - cron: '0 18 * * *'
 
 # 同じブランチへ続けてpushされたら、古い実行を打ち切る
 concurrency:
@@ -18,6 +21,7 @@ concurrency:
 jobs:
   # main/src/core/のロジックをLinuxでビルドしてテストする
   logic:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,8 +31,26 @@ jobs:
       - run: cmake --build test/build -j
       - run: ./test/build/alarm_core_test
 
+  # onealarm-appのcontract/edge-contract.jsonの共通テストケースを、このリポジトリの
+  # alarm_core.cppで実行する。testing.mdの層2。onealarm-appは公開リポジトリなので
+  # トークンなしで取得できる
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: hiragi-dev/onealarm-app
+          path: onealarm-app
+
+      - run: cmake -S test -B test/build
+      - run: cmake --build test/build -j --target contract_test
+      - run: ./test/build/contract_test onealarm-app/contract/edge-contract.json
+
   # 実機用のコンパイルが通ることを確認する。書き込みは行わない
   firmware:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     env:
       ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json
