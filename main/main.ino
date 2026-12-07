@@ -121,10 +121,11 @@ struct Alarm {
   // 鳴動を開始した予定時刻。ringingがfalseなら0
   time_t ringingSince = 0;
  
-  // NFCを使用した二要素認証のアラームかどうか
-  bool isNfcEnabled;
+  // NFCを使用した二要素認証のアラームかどうか。
+  // loadStateは保存値を読み込まないため、初期値がないと再起動後に不定値になる
+  bool isNfcEnabled = false;
   // NFC認証に成功したかどうか
-  bool isNfcVerified;
+  bool isNfcVerified = false;
 };
 
 static std::vector<Alarm> g_alarms;
