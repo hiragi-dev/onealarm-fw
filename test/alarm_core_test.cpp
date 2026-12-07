@@ -398,7 +398,8 @@ TEST_CASE("NFCが必須で未認証の鳴動中は、stopとpauseを受け付け
 
 // ---------- 鳴動中の編集 ----------
 
-TEST_CASE("現状の動作: 鳴動中のアラームをeditすると鳴動が止まる") {
+// known-issues.mdの4。アプリ側で防ぐため機器側は修正しないと2026-12-07に決めた
+TEST_CASE("鳴動中のアラームをeditすると鳴動が止まる") {
   // editは全項目を置き換えるため、ringingもfalseになる。アプリは鳴動中の編集を画面で防いでいる
   Fixture f;
   f.ringAt0700();
@@ -408,7 +409,7 @@ TEST_CASE("現状の動作: 鳴動中のアラームをeditすると鳴動が止
   CHECK(!f.core.anyRinging());
 }
 
-TEST_CASE("現状の動作: 鳴動中のアラームをdeleteすると鳴動が止まる") {
+TEST_CASE("鳴動中のアラームをdeleteすると鳴動が止まる") {
   Fixture f;
   f.ringAt0700();
   f.core.handleCommand(R"({"type":"delete","id":"id-1"})", MON_0700 + 5, 0);
