@@ -237,19 +237,17 @@ void ui_set_layout(ui_layout_t layout) {
 
 void ui_set_clock_centered(bool centered) { s_clock_centered = centered; }
 
-/* 時と分、秒を1つのまとまりとして横の中央に置く。秒の幅には"00"の幅を使い、
- * 数字の字幅の違いで毎秒まとまりが左右に揺れないようにする。
- * 同期前は秒を出さないため、--:--だけを中央に置く */
-static void center_clock(bool synced) {
+/* 時と分の中心を、画面の中心から秒の幅の半分だけ左に置く。時と分だけで中央に置く方法と、
+ * 秒を含めて中央に置く方法の中間で、2026-12-07に実機で見比べて決めた。
+ * 秒の幅には"00"の幅を使い、数字の字幅の違いで毎秒左右に揺れないようにする。
+ * 同期前の--:--も同じ位置に置き、同期の前後で時刻が横に動かないようにする */
+static void center_clock(void) {
   lv_obj_update_layout(s_clock);
-  int32_t w = lv_obj_get_width(s_clock);
-  if (synced) {
-    lv_point_t size;
-    lv_text_get_size(&size, "00", lv_obj_get_style_text_font(s_secs, 0), 0, 0,
-                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    w += 4 + size.x;
-  }
-  lv_obj_set_x(s_clock, (UI_WIDTH - w) / 2);
+  lv_point_t size;
+  lv_text_get_size(&size, "00", lv_obj_get_style_text_font(s_secs, 0), 0, 0,
+                   LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  int32_t secs_w = 4 + size.x;
+  lv_obj_set_x(s_clock, (UI_WIDTH - lv_obj_get_width(s_clock) - secs_w / 2) / 2);
 }
 
 /* 次のアラームの見出しと値を1つのまとまりとして横の中央に置く。
@@ -298,7 +296,7 @@ void ui_show_status(const ui_status_t *s) {
   }
   lv_obj_set_style_text_color(s_secs, alert ? C_TEXT : C_DIM, 0);
   if (s_clock_centered)
-    center_clock(s->time_synced);
+    center_clock();
   else
     lv_obj_set_x(s_clock, 8);
   lv_obj_align_to(s_secs, s_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -6);
