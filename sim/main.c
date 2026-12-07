@@ -262,6 +262,9 @@ static int run_window(void) {
   lv_display_set_buffers(disp, buf, NULL, sizeof(buf),
                          LV_DISPLAY_RENDER_MODE_PARTIAL);
   ui_init();
+  ui_set_layout(g_layout);
+  SDL_SetWindowTitle(g_win, g_layout == UI_LAYOUT_CLASSIC ? "OneAlarm sim - classic"
+                                                          : "OneAlarm sim - buttons");
   print_help();
 
   ui_status_t st = {.time_synced = true, .wifi = UI_LINK_OK, .mqtt = UI_LINK_OK,
@@ -342,10 +345,15 @@ int main(int argc, char **argv) {
   lv_tick_set_cb(tick_cb);
   if (argc >= 3 && strcmp(argv[1], "--shots") == 0)
     return run_shots(argv[2]);
-  if (argc >= 3 && strcmp(argv[1], "--zoom") == 0) {
-    g_zoom = atoi(argv[2]);
-    if (g_zoom < 1)
-      g_zoom = 1;
+  /* --zoom N と --buttons は順不同で指定できる。--buttonsはHIR-56の配置で起動する */
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--zoom") == 0 && i + 1 < argc) {
+      g_zoom = atoi(argv[++i]);
+      if (g_zoom < 1)
+        g_zoom = 1;
+    } else if (strcmp(argv[i], "--buttons") == 0) {
+      g_layout = UI_LAYOUT_BUTTONS;
+    }
   }
   return run_window();
 }
