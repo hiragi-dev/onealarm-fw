@@ -119,7 +119,8 @@ static void build_status(void) {
                       LV_SYMBOL_WIFI);
   lv_obj_set_pos(s_wifi, 8, 4);
   s_mqtt = make_label(s_status_scr, &lv_font_montserrat_12, C_OFF, "MQTT");
-  lv_obj_set_pos(s_mqtt, 30, 5);
+  /* 大文字の上下の中心を、Wi-Fiのアイコンの中心である上から11ピクセル目に合わせる */
+  lv_obj_set_pos(s_mqtt, 30, 4);
   s_count = make_label(s_status_scr, &lv_font_montserrat_14, C_DIM, "");
   lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -8, 4);
 
