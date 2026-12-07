@@ -34,7 +34,7 @@ static lv_obj_t *s_confirm_countdown;
 static lv_obj_t *s_confirm_bar;
 static int s_confirm_kind = -1;
 
-static ui_layout_t s_layout = UI_LAYOUT_CLASSIC;
+static ui_layout_t s_layout = UI_LAYOUT_BUTTONS;
 
 /* ---------- ボタンを指すタブ ----------
  * UI_LAYOUT_BUTTONSで、ボタンの案内を画面の辺に接したタブとして描く。
@@ -353,7 +353,8 @@ void ui_show_confirm(ui_confirm_kind_t kind, int remain_sec) {
       set_tab(s_confirm_yes, TAB_NONE);
       set_tab(s_confirm_no, TAB_NONE);
       lv_obj_set_pos(s_confirm_yes, 14, 44);
-      lv_obj_set_pos(s_confirm_no, 14, 64);
+      /* 上の分岐でBOTTOM_MIDに整列したあとも戻るよう、lv_obj_set_posではなく整列ごと指定する */
+      lv_obj_align(s_confirm_no, LV_ALIGN_TOP_LEFT, 14, 64);
       lv_obj_set_pos(s_confirm_countdown, 14, 92);
       lv_obj_set_pos(s_confirm_bar, 14, 114);
     }

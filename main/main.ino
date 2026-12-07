@@ -83,12 +83,12 @@ static const char *TZ_INFO = "JST-9";
 static const char *NTP1 = "ntp.nict.jp";
 static const char *NTP2 = "pool.ntp.org";
 
-// ボタンの案内の配置。HIR-56で比較中のため、2026-12-07時点では従来の0のままにする。
-// 1にすると、本体を従来と上下逆に持つ向きで画面を表示し、画面の真下にあるBと左にあるAを
-// 矢印付きのタブで指す。詳細はsrc/ui/ui.hのui_layout_t。
-// 書き換えずに試すときは、arduino-cliに --build-property "compiler.cpp.extra_flags=-DUI_BUTTON_LAYOUT=1" を渡す
+// ボタンの案内の配置。1は、本体を従来と上下逆に持つ向きで画面を表示し、画面の真下にあるBと
+// 左にあるAを矢印付きのタブで指す。HIR-56で比較し、2026-12-07に1を標準にした。
+// 0は従来の配置で、比較のために残している。詳細はsrc/ui/ui.hのui_layout_t。
+// 書き換えずに従来の配置を試すときは、arduino-cliに --build-property "compiler.cpp.extra_flags=-DUI_BUTTON_LAYOUT=0" を渡す
 #ifndef UI_BUTTON_LAYOUT
-#define UI_BUTTON_LAYOUT 0
+#define UI_BUTTON_LAYOUT 1
 #endif
 
 // 層5の実機テスト用のビルド。scripts/device_test.shがコンパイル時に

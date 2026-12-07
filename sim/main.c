@@ -135,18 +135,18 @@ static int run_shots(const char *dir) {
   lv_refr_now(NULL);
   rc |= save_shot(dir, "10_connecting_off");
 
-  /* HIR-56のボタンの位置を示す配置。比較のために従来の配置と並べて残す */
-  ui_set_layout(UI_LAYOUT_BUTTONS);
+  /* 比較のために残している従来の配置 */
+  ui_set_layout(UI_LAYOUT_CLASSIC);
   render(VIEW_STATUS, &ok, 0);
-  rc |= save_shot(dir, "b01_status");
+  rc |= save_shot(dir, "c01_status");
   render(VIEW_STATUS, &ringing, 0);
-  rc |= save_shot(dir, "b03_ringing");
+  rc |= save_shot(dir, "c03_ringing");
   render(VIEW_CONFIRM_OFF, &ok, 10);
   render(VIEW_CONFIRM_OFF, &ok, 6);
-  rc |= save_shot(dir, "b06_confirm_poweroff");
+  rc |= save_shot(dir, "c06_confirm_poweroff");
   render(VIEW_CONFIRM_SETUP, &ok, 10);
-  rc |= save_shot(dir, "b07_confirm_setup");
-  ui_set_layout(UI_LAYOUT_CLASSIC);
+  rc |= save_shot(dir, "c07_confirm_setup");
+  ui_set_layout(UI_LAYOUT_BUTTONS);
   return rc;
 }
 
@@ -163,9 +163,9 @@ static int g_ratio = 1;
 /* macOSのウィンドウの角丸で画面が欠けないよう、周囲に設ける余白 */
 static const int PAD_PT = 16;
 
-static ui_layout_t g_layout = UI_LAYOUT_CLASSIC;
+static ui_layout_t g_layout = UI_LAYOUT_BUTTONS;
 
-/* 本体のボタンの位置を、画面の周りの余白に描く。HIR-56の配置の比較用。
+/* 本体のボタンの位置を、画面の周りの余白に描く。
  * UI_LAYOUT_BUTTONSは画面の真下にB、左にAが来る向き。従来の向きはその上下逆で、
  * 上にB、右にAが来る。Aは本体正面の大きいボタンで青、Bは側面のボタンで灰色にする */
 static void draw_buttons(int pad, int w, int h) {
@@ -244,7 +244,7 @@ static void print_help(void) {
        "  w Wi-Fi    q MQTT   (off -> connecting -> ok)\n"
        "  t time sync   a alarms\n"
        "  r ringing  p pause  n NFC required\n"
-       "  l layout (classic / buttons). A is blue, B is gray around the screen\n"
+       "  l layout (buttons / classic). A is blue, B is gray around the screen\n"
        "  Esc quit");
 }
 
@@ -345,14 +345,14 @@ int main(int argc, char **argv) {
   lv_tick_set_cb(tick_cb);
   if (argc >= 3 && strcmp(argv[1], "--shots") == 0)
     return run_shots(argv[2]);
-  /* --zoom N と --buttons は順不同で指定できる。--buttonsはHIR-56の配置で起動する */
+  /* --zoom N と --classic は順不同で指定できる。--classicは従来の配置で起動する */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--zoom") == 0 && i + 1 < argc) {
       g_zoom = atoi(argv[++i]);
       if (g_zoom < 1)
         g_zoom = 1;
-    } else if (strcmp(argv[i], "--buttons") == 0) {
-      g_layout = UI_LAYOUT_BUTTONS;
+    } else if (strcmp(argv[i], "--classic") == 0) {
+      g_layout = UI_LAYOUT_CLASSIC;
     }
   }
   return run_window();
