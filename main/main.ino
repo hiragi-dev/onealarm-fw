@@ -83,12 +83,29 @@ static const char *TZ_INFO = "JST-9";
 static const char *NTP1 = "ntp.nict.jp";
 static const char *NTP2 = "pool.ntp.org";
 
+// 層5の実機テスト用のビルド。scripts/device_test.shがコンパイル時に
+// ONEALARM_TEST_BUILDと下のTEST_MQTT_*を定義する。通常のビルドでは定義しない。
+// テスト用のビルドは次の点が本番と異なる。
+//   - MQTTの接続先を、テストを実行するPCのmosquittoにする。NVSの本番の設定は読むだけで書き換えない
+//   - アラームの保存先をNVSの"state_test"にし、本番のアラームを読み込まず、書き換えない
+//   - 音を小さくする
+//   - サーバー証明書を検証しない。mosquittoは自己署名の証明書を使うため
+//   - 設定ポータルを開かない。テスト用の接続先がNVSに保存されるのを防ぐ
+#ifdef ONEALARM_TEST_BUILD
+#define ONEALARM_STR2(x) #x
+#define ONEALARM_STR(x) ONEALARM_STR2(x)
+static const char *TEST_DEVICE_ID = "onealarm-test";
+static const char *STATE_KEY = "state_test";
+static const uint8_t SPK_VOLUME = 16;
+#define USE_CERT_BUNDLE 0
+#else
+static const char *STATE_KEY = "state";
 // スピーカーの音量。バッテリー駆動時は75%未満、つまり190以下を推奨
 static const uint8_t SPK_VOLUME = 150;
-
 // 1: ESP32内蔵のルート証明書バンドルで検証する。推奨
 // 0: 証明書を検証しない。動作確認用で、本番では使用しない
 #define USE_CERT_BUNDLE 1
+#endif
 #if USE_CERT_BUNDLE
 extern const uint8_t
     rootca_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
@@ -206,7 +223,7 @@ public:
   }
   void persist(const std::string &state) override {
     // NVSの文字列の上限は約4000バイト
-    g_prefs.putString("state", state.c_str());
+    g_prefs.putString(STATE_KEY, state.c_str());
   }
   std::string newId() override { return makeUuidV4().c_str(); }
   void log(const std::string &line) override { Serial.println(line.c_str()); }
@@ -641,6 +658,16 @@ static bool loadConfig() {
   g_cfg.mqttPass = p.getString("mqtt_pass", "");
   g_cfg.deviceId = p.getString("device_id", "sticks3");
   p.end();
+#ifdef ONEALARM_TEST_BUILD
+  // 本番の設定は保存し直さないため、上書きはこの起動の間だけ有効
+  g_cfg.mqttHost = ONEALARM_STR(TEST_MQTT_HOST);
+  g_cfg.mqttPort = TEST_MQTT_PORT;
+  g_cfg.mqttUser = ONEALARM_STR(TEST_MQTT_USER);
+  g_cfg.mqttPass = ONEALARM_STR(TEST_MQTT_PASS);
+  g_cfg.deviceId = TEST_DEVICE_ID;
+  Serial.printf("[test] テスト用ビルド。接続先 %s:%u\n", g_cfg.mqttHost.c_str(),
+                g_cfg.mqttPort);
+#endif
   // ホストが未設定なら初期設定が必要
   return g_cfg.mqttHost.length() > 0;
 }
@@ -678,6 +705,10 @@ static void drawSetupScreen() {
 // 設定ポータルを開き、保存後に再起動する。この関数からは戻らない。
 // setup()のほか、通常運転中のBtnBの長押しからも呼び出される。
 static void runConfigPortal() {
+#ifdef ONEALARM_TEST_BUILD
+  Serial.println("[test] テスト用ビルドでは設定ポータルを開きません");
+  return;
+#endif
   // 鳴動中に呼び出された場合に備える
   M5.Speaker.stop();
   // APモードに移行する前に切断する
@@ -774,7 +805,7 @@ void setup() {
   T_RINGING = String("eager-alarm/") + g_cfg.deviceId + "/ringing_status";
 
   g_prefs.begin("eager-alarm", false);
-  g_core.loadState(g_prefs.getString("state", "").c_str());
+  g_core.loadState(g_prefs.getString(STATE_KEY, "").c_str());
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
